@@ -184,10 +184,10 @@ With `closeOnException` enabled, an open session is closed with `1007` when its 
 closes with its own status whatever the setting, e.g. `1002` for a malformed frame, `1007` for invalid UTF-8 or
 corrupted compressed data and `1009` for a message too large.
 
-Independently of this setting, a session whose callback the executor rejects is closed with `1013` and the callbacks
-queued behind the rejected one are dropped, except `onClose`, which still runs. An exception thrown by `onUpgrade` is
-answered with `500`, and a send to a session that is already closed only fails the stage returned by
-`sendMessageAsync`.
+Independently of this setting, a session whose callback the executor rejects is closed with `1013`. Every callback
+the executor rejects after that is dropped, except `onClose`, which still runs, while a callback the executor accepts
+again still runs. An exception thrown by `onUpgrade` is answered with `500`, and a send to a session that is already
+closed only fails the stage returned by `sendMessageAsync`.
 
 ### Heartbeat and idle timeout
 
@@ -233,10 +233,13 @@ With compression, `maxFrameSize` limits the compressed size on the wire, and a d
 The number of connections is not limited by default. `maxConnections` caps the open connections and
 `maxConnectionsPerAddress` those of one IP address, counted from the TCP accept, and a connection past a limit is
 closed right away.
-Size them to the memory available: a connection holds up to `maxFrameSize` plus `maxMessageSize` of inbound data,
-2 MiB with the defaults, and the compressor and decompressor take a few hundred KiB more. Outbound data comes on top
-and is unbounded under the default `BUFFER` policy, see Backpressure, as are the messages queued for the callback
-executor up to `maxPendingCallbacks`, and TLS adds its own buffers.
+Size them to the memory available. As a starting estimate, a connection holds up to `maxFrameSize` plus
+`maxMessageSize` of inbound data, 2 MiB with the defaults, and the compressor and decompressor take a few hundred KiB
+more, but with compression the fragments already assembled and the one being inflated can together exceed
+`maxMessageSize` before the message is rejected, and each decoded message is copied once more for the decoder.
+Outbound data comes on top and is unbounded under the default `BUFFER` policy, see Backpressure. The messages queued
+for the callback executor pause the reads at `maxPendingCallbacks`, which the frames already read may overshoot.
+TLS adds its own buffers.
 
 ### Shutdown
 

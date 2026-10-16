@@ -638,8 +638,9 @@ public final class WebSocketServerConfiguration<T> {
         /**
          * Sets how many callbacks of a session may wait for the callback executor before the server stops reading
          * from the session. Reading resumes once half of them have run, so a slow callback slows down the client.
+         * The frames already read in the same batch still queue their callbacks, so the count may pass the threshold.
          *
-         * @param maxPendingCallbacks Maximum number of pending callbacks per session, positive, 64 by default.
+         * @param maxPendingCallbacks Pending callbacks per session at which reading stops, positive, 64 by default.
          * @return This builder.
          */
         public Builder<T> setMaxPendingCallbacks(int maxPendingCallbacks) {
@@ -653,8 +654,10 @@ public final class WebSocketServerConfiguration<T> {
         /**
          * Sets how many connections may be open at once, counted from the TCP accept, before the WebSocket handshake.
          * A connection past the limit is closed right away, without a response.
-         * Each connection may hold up to the maximum frame size plus the maximum message size of inbound data,
-         * and a few hundred KiB more for the compressor with compression, so size the limit to the memory available.
+         * As a starting estimate, each connection may hold up to the maximum frame size plus the maximum message size
+         * of inbound data, and a few hundred KiB more for the compressor with compression, so size the limit to the
+         * memory available. With compression, the fragments assembled so far and the one being inflated can exceed
+         * the maximum message size together before the message is rejected.
          * Outbound data comes on top, unbounded under the BUFFER policy without an unwritable timeout.
          *
          * @param maxConnections Maximum number of open connections, or 0 for no limit (default).
