@@ -69,6 +69,8 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WebSocketServerHandler.class);
 
+    private static final String OUTBOUND_CLOSE_INFO = "outboundCloseInfo";
+
     // A host name, an IPv4 address or a bracketed IPv6 address, with an optional port (RFC 3986, section 3.2.2)
     private static final Pattern HOST = Pattern.compile("(\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9._~%!$&'()*+,;=-]+)(:[0-9]*)?");
 
@@ -287,7 +289,11 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             handleHttpRequest(context, (FullHttpRequest) object);
         } else if (object instanceof WebSocketFrame frame && handshaker != null && openedSession == null) {
             // Netty replaces the HTTP decoder with the WebSocket decoder as soon as the handshake starts,
-            // so frames may arrive while the 101 response is still being written
+            // so frames may arrive while the 101 response is still being written.
+            // A connection that already failed opens no session, so its frames are dropped.
+            if (ClosingHandshake.isClosing(context.channel())) {
+                return;
+            }
             if (framesBeforeOpen == null) {
                 framesBeforeOpen = new ArrayList<>();
             }
@@ -324,10 +330,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         cancelUnwritableTimeout();
         releaseDeferredPong();
 
-        if (framesBeforeOpen != null) {
-            framesBeforeOpen.forEach(WebSocketFrame::release);
-            framesBeforeOpen = null;
-        }
+        releaseFramesBeforeOpen();
 
         if (openedSession != null) {
             // Use the status the server closed the connection with, otherwise no close frame
@@ -903,6 +906,11 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             configuration.getCloseTimeout()
         );
 
+        // The WebSocket decoder and the validators work from the start of the handshake, so a frame the client sent
+        // with its request can fail the connection before the response is written. The close frame of that failure
+        // must be recorded and bounded by the close timeout like any later one.
+        addOutboundCloseInfo(context.pipeline(), configuration.getCloseTimeout());
+
         ChannelFuture handshakeFuture;
 
         // Netty validates the request once more before writing the response, and throws on what it rejects
@@ -917,15 +925,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             // The upgrade handler may run past the deadline, and cancelling the overdue timeout would keep the connection
             if (it.isSuccess() && handshakeTimeout != null && handshakeTimeout.getDelay(TimeUnit.NANOSECONDS) <= 0) {
                 context.close();
+            } else if (it.isSuccess() && ClosingHandshake.isClosing(context.channel())) {
+                // A frame sent before the response was written failed the connection, so no session is opened.
+                // The connection closes once the close frame is written, or after the close timeout.
+                releaseFramesBeforeOpen();
             } else if (it.isSuccess()) {
                 cancelHandshakeTimeout();
-                // Netty inserts the encoder before its decoder. Intercept closes between them so
-                // frames written by the decoder and by every later handler retain their status.
-                context.pipeline().addAfter(
-                    context.pipeline().context(WebSocketFrameEncoder.class).name(),
-                    "outboundCloseInfo",
-                    new OutboundCloseInfoHandler(configuration.getCloseTimeout())
-                );
                 // Replies written while one read batch is handled leave in one write.
                 // Added after the handshake, so the HTTP response is flushed as before.
                 context.pipeline().addBefore(
@@ -981,6 +986,34 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
                 context.close();
             }
         });
+    }
+
+    /**
+     * Adds the handler recording close frames behind the HTTP encoder, which the tests add as part of a codec.
+     * Netty adds its frame encoder before the HTTP encoder, so the frames written pass the handler first.
+     */
+    private static void addOutboundCloseInfo(ChannelPipeline pipeline, Duration closeTimeout) {
+        ChannelHandlerContext httpEncoder = pipeline.context(HttpResponseEncoder.class);
+
+        if (httpEncoder == null) {
+            httpEncoder = pipeline.context(HttpServerCodec.class);
+        }
+
+        // Without an HTTP encoder Netty fails the handshake, and a request Netty refused leaves the handler
+        // behind for the next request of the connection
+        if (httpEncoder != null && pipeline.get(OUTBOUND_CLOSE_INFO) == null) {
+            pipeline.addAfter(httpEncoder.name(), OUTBOUND_CLOSE_INFO, new OutboundCloseInfoHandler(closeTimeout));
+        }
+    }
+
+    /**
+     * Releases the frames the client sent before the session was opened, if any.
+     */
+    private void releaseFramesBeforeOpen() {
+        if (framesBeforeOpen != null) {
+            framesBeforeOpen.forEach(WebSocketFrame::release);
+            framesBeforeOpen = null;
+        }
     }
 
     private UpgradeRequest createUpgradeRequest(ChannelHandlerContext context, FullHttpRequest request) {
@@ -1146,7 +1179,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // The client may not read anymore, so close without waiting for the close frame to be written
         channel.attr(CloseInfo.KEY).setIfAbsent(closeInfo);
         channel.writeAndFlush(new CloseWebSocketFrame(closeInfo.code(), closeInfo.reason()));
-        forceClose(channel);
+        ClosingHandshake.forceClose(channel);
     }
 
     /**
@@ -1278,16 +1311,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     }
 
     /**
-     * Closes the transport right away. Closing through the pipeline would let the TLS handler wait up to three
-     * seconds for its close_notify, which cannot leave a full write buffer of a client that does not read.
-     *
-     * @param channel the channel of the WebSocket connection.
-     */
-    private static void forceClose(Channel channel) {
-        channel.unsafe().close(channel.voidPromise());
-    }
-
-    /**
      * Cancels the pending close of an unwritable connection, if any.
      */
     private void cancelUnwritableTimeout() {
@@ -1312,7 +1335,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         CloseInfo closeInfo = new CloseInfo(WebSocketCloseStatus.ABNORMAL_CLOSURE.code(), "Unwritable timeout");
 
         channel.attr(CloseInfo.KEY).setIfAbsent(closeInfo);
-        forceClose(channel);
+        ClosingHandshake.forceClose(channel);
     }
 
     /**

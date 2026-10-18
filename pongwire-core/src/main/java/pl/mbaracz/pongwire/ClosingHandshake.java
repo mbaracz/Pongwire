@@ -65,14 +65,25 @@ final class ClosingHandshake {
 
     /**
      * Closes the connection after the timeout, unless it is closed before.
+     * The client did not answer in time, so the transport is closed without waiting for anything more to be written.
      *
      * @param channel the channel of the WebSocket connection.
      * @param timeout the time after which the connection is closed.
      */
     static void closeAfter(Channel channel, Duration timeout) {
         ScheduledFuture<?> closeTimeout = channel.eventLoop()
-            .schedule(() -> channel.close(), timeout.toNanos(), TimeUnit.NANOSECONDS);
+            .schedule(() -> forceClose(channel), timeout.toNanos(), TimeUnit.NANOSECONDS);
         channel.closeFuture().addListener(_ -> closeTimeout.cancel(false));
+    }
+
+    /**
+     * Closes the transport right away. Closing through the pipeline would let the TLS handler wait up to three
+     * seconds for its close_notify, which cannot leave a full write buffer of a client that does not read.
+     *
+     * @param channel the channel of the WebSocket connection.
+     */
+    static void forceClose(Channel channel) {
+        channel.unsafe().close(channel.voidPromise());
     }
 
     /**
@@ -92,6 +103,13 @@ final class ClosingHandshake {
 
     static boolean isClosing(Channel channel) {
         return channel.attr(STATE).get() != null;
+    }
+
+    /**
+     * Whether the connection failed, so the frames the client still sends are dropped.
+     */
+    static boolean isFailed(Channel channel) {
+        return channel.attr(STATE).get() == State.SERVER_FAILED;
     }
 
     /**

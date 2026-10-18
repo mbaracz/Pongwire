@@ -198,6 +198,30 @@ class FailureHandlingTest {
         assertThat(channel.isOpen()).as("Should close after the close timeout").isFalse();
     }
 
+    @Test
+    void shouldCloseTransportAfterCloseTimeoutWhenClosingThroughPipelineIsHeld() {
+        TestConnection connection = connect(true, _ -> {});
+        EmbeddedChannel channel = connection.channel();
+        channel.freezeTime();
+
+        // Like the TLS handler, which waits to write its close_notify to a client that does not read
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void flush(ChannelHandlerContext context) {
+            }
+
+            @Override
+            public void close(ChannelHandlerContext context, ChannelPromise promise) {
+            }
+        });
+        channel.pipeline().fireExceptionCaught(new CorruptedWebSocketFrameException(WebSocketCloseStatus.PROTOCOL_ERROR, "unmasked"));
+
+        channel.advanceTimeBy(5, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+
+        assertThat(channel.isOpen()).as("Should close the transport after the close timeout").isFalse();
+    }
+
     private static void assertSendFailedWith(CompletableFuture<Void> send, Throwable failure) {
         assertThatThrownBy(send::join)
             .isInstanceOf(CompletionException.class)

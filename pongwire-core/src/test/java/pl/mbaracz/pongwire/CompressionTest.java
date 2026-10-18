@@ -354,6 +354,36 @@ class CompressionTest {
             public void flush(ChannelHandlerContext context) {
             }
         });
+        recordCloseFrames(channel, closeFrames);
+        // The reserved bits validator behind the compression decoder would fail the connection a second time
+        sendContinuationWithRsv1(channel, new TextWebSocketFrame(true, 0b010, Unpooled.EMPTY_BUFFER));
+
+        assertThat(closeFrames).as("Should fail the connection once").hasSize(1);
+    }
+
+    @Test
+    void shouldSendOneCloseFrameWhenContinuationWithRsv1FollowsFrameWithInvalidReservedBits() {
+        EmbeddedChannel channel = connectWithCompression(server);
+        List<CloseWebSocketFrame> closeFrames = new ArrayList<>();
+
+        // Hold the flush, so the connection stays open for the second frame
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void flush(ChannelHandlerContext context) {
+            }
+        });
+        recordCloseFrames(channel, closeFrames);
+        // The continuation validator before the compression decoder would fail the connection a second time
+        Util.sendFromClient(
+            channel,
+            new TextWebSocketFrame(false, 0b010, Unpooled.copiedBuffer("Hello", StandardCharsets.UTF_8)),
+            new ContinuationWebSocketFrame(true, RSV1, Unpooled.copiedBuffer("world", StandardCharsets.UTF_8))
+        );
+
+        assertThat(closeFrames).as("Should fail the connection once").hasSize(1);
+    }
+
+    private static void recordCloseFrames(EmbeddedChannel channel, List<CloseWebSocketFrame> closeFrames) {
         channel.pipeline().addAfter("outboundCloseInfo", "closeFrames", new ChannelOutboundHandlerAdapter() {
             @Override
             public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
@@ -363,10 +393,6 @@ class CompressionTest {
                 context.write(message, promise);
             }
         });
-        // The reserved bits validator behind the compression decoder would fail the connection a second time
-        sendContinuationWithRsv1(channel, new TextWebSocketFrame(true, 0b010, Unpooled.EMPTY_BUFFER));
-
-        assertThat(closeFrames).as("Should fail the connection once").hasSize(1);
     }
 
     /**

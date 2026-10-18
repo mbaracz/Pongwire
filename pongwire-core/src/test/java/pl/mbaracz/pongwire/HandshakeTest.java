@@ -3,8 +3,11 @@ package pl.mbaracz.pongwire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.websocketx.PingWebSocketFrame;
@@ -23,8 +26,12 @@ import pl.mbaracz.pongwire.message.impl.plain.PlainTextMessageDecoder;
 import pl.mbaracz.pongwire.message.impl.plain.PlainTextMessageEncoder;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -584,6 +591,97 @@ class HandshakeTest {
         assertThat(channel.isOpen()).as("Connection should stay open").isTrue();
         assertThat(channel.unsafe().outboundBuffer().totalPendingWriteBytes()).as("The Pong should be flushed").isZero();
         assertThat(readFramesAfterResponse(channel)).as("Written frames").singleElement().isInstanceOf(PongWebSocketFrame.class);
+    }
+
+    @Test
+    void shouldCloseAfterCloseTimeoutWithoutOpeningSessionWhenFrameFailsConnectionBeforeResponseIsWritten() {
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        channel.freezeTime();
+        HeldWrites held = new HeldWrites();
+        channel.pipeline().addFirst(held);
+
+        List<PingWebSocketFrame> pings = new ArrayList<>();
+        channel.pipeline().addBefore(channel.pipeline().context(WebSocketServerHandler.class).name(), "pings", new ChannelInboundHandlerAdapter() {
+            @Override
+            public void channelRead(ChannelHandlerContext context, Object message) {
+                if (message instanceof PingWebSocketFrame ping) {
+                    pings.add(ping);
+                }
+                context.fireChannelRead(message);
+            }
+        });
+
+        channel.writeInbound(encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")));
+        int responseWrites = held.size();
+        // A Ping without a payload would share the empty buffer, which is never released
+        PingWebSocketFrame ping = new PingWebSocketFrame(Unpooled.copiedBuffer("ping", StandardCharsets.UTF_8));
+        channel.writeInbound(encode(new WebSocket13FrameEncoder(true), invalidUtf8Frame(), ping));
+
+        assertThat(pings).as("Frames after the failure should be dropped, not kept for a session").singleElement()
+            .satisfies(received -> assertThat(received.refCnt()).as("Reference count").isZero());
+
+        // Only the response leaves, the close frame for the invalid text stays behind a client that does not read
+        held.write(responseWrites);
+
+        assertThat(opened).as("A failed connection should open no session").isEmpty();
+        assertThat(channel.isOpen()).as("Should wait for the close frame to be written").isTrue();
+
+        channel.advanceTimeBy(5, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        held.release();
+
+        assertThat(opened).as("A failed connection should open no session").isEmpty();
+        assertThat(channel.isOpen()).as("Should close after the close timeout").isFalse();
+    }
+
+    private static TextWebSocketFrame invalidUtf8Frame() {
+        return new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xff}));
+    }
+
+    /**
+     * Encodes the messages the way a client does and returns the bytes as one buffer.
+     */
+    private static ByteBuf encode(ChannelHandler encoder, Object... messages) {
+        EmbeddedChannel client = Util.newEmbeddedChannel(encoder);
+        client.writeOutbound(messages);
+        CompositeByteBuf encoded = Unpooled.compositeBuffer();
+        ByteBuf buffer;
+
+        while ((buffer = client.readOutbound()) != null) {
+            encoded.addComponent(true, buffer);
+        }
+        return encoded;
+    }
+
+    /**
+     * Holds the writes of the server back, like a socket whose buffer is full, and lets them out one by one.
+     */
+    private static final class HeldWrites extends ChannelOutboundHandlerAdapter {
+
+        private final Deque<Map.Entry<Object, ChannelPromise>> writes = new ArrayDeque<>();
+        private ChannelHandlerContext context;
+
+        @Override
+        public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+            this.context = context;
+            writes.add(Map.entry(message, promise));
+        }
+
+        int size() {
+            return writes.size();
+        }
+
+        void write(int count) {
+            for (int i = 0; i < count; i++) {
+                Map.Entry<Object, ChannelPromise> write = writes.remove();
+                context.writeAndFlush(write.getKey(), write.getValue());
+            }
+        }
+
+        void release() {
+            writes.forEach(write -> ReferenceCountUtil.release(write.getKey()));
+            writes.clear();
+        }
     }
 
     /**

@@ -21,7 +21,9 @@ class ContinuationRsvValidator extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext context, Object message) {
-        if (failed) {
+        // The connection already failed, also by a later handler such as the reserved bits validator,
+        // and a failed connection sends one close frame only
+        if (failed || ClosingHandshake.isFailed(context.channel())) {
             ReferenceCountUtil.release(message);
             return;
         }
