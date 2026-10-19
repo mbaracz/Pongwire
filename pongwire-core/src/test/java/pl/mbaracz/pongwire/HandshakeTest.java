@@ -600,27 +600,13 @@ class HandshakeTest {
         HeldWrites held = new HeldWrites();
         channel.pipeline().addFirst(held);
 
-        List<PingWebSocketFrame> pings = new ArrayList<>();
-        channel.pipeline().addBefore(channel.pipeline().context(WebSocketServerHandler.class).name(), "pings", new ChannelInboundHandlerAdapter() {
-            @Override
-            public void channelRead(ChannelHandlerContext context, Object message) {
-                if (message instanceof PingWebSocketFrame ping) {
-                    pings.add(ping);
-                }
-                context.fireChannelRead(message);
-            }
-        });
-
         channel.writeInbound(encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")));
         int responseWrites = held.size();
-        // A Ping without a payload would share the empty buffer, which is never released
-        PingWebSocketFrame ping = new PingWebSocketFrame(Unpooled.copiedBuffer("ping", StandardCharsets.UTF_8));
-        channel.writeInbound(encode(new WebSocket13FrameEncoder(true), invalidUtf8Frame(), ping));
+        // The frame decoder rejects a frame without a mask right away, the other frames wait for the session.
+        // With reads stopped, such a frame still arrives in a later TLS record of the read that carried the request.
+        channel.writeInbound(encode(new WebSocket13FrameEncoder(false), new TextWebSocketFrame("unmasked")));
 
-        assertThat(pings).as("Frames after the failure should be dropped, not kept for a session").singleElement()
-            .satisfies(received -> assertThat(received.refCnt()).as("Reference count").isZero());
-
-        // Only the response leaves, the close frame for the invalid text stays behind a client that does not read
+        // Only the response leaves, the close frame for the violation stays behind a client that does not read
         held.write(responseWrites);
 
         assertThat(opened).as("A failed connection should open no session").isEmpty();
@@ -632,6 +618,69 @@ class HandshakeTest {
 
         assertThat(opened).as("A failed connection should open no session").isEmpty();
         assertThat(channel.isOpen()).as("Should close after the close timeout").isFalse();
+    }
+
+    @Test
+    void shouldStopReadingUntilResponseIsWritten() {
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        HeldWrites held = new HeldWrites();
+        channel.pipeline().addFirst(held);
+
+        channel.writeInbound(encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")));
+
+        assertThat(channel.config().isAutoRead()).as("Should not read while the response is pending").isFalse();
+
+        held.write(held.size());
+
+        assertThat(opened).as("Session should be opened").hasSize(1);
+        assertThat(channel.config().isAutoRead()).as("Should read again once the session is opened").isTrue();
+    }
+
+    @Test
+    void shouldOpenSessionBeforeFailingItForInvalidFrameSentInSameReadAsUpgradeRequest() {
+        List<String> events = new ArrayList<>();
+        server
+            .onOpen(_ -> events.add("open"))
+            .onMessage((_, message) -> events.add(message))
+            .onClose((_, _, code) -> events.add("close " + code));
+        CompositeByteBuf read = Unpooled.compositeBuffer()
+            .addComponent(true, encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")))
+            .addComponent(true, encode(new WebSocket13FrameEncoder(true), new TextWebSocketFrame("first"), invalidUtf8Frame()));
+
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        channel.writeInbound(read);
+        channel.releaseOutbound();
+
+        assertThat(events).as("Frames should be validated once the session is opened").containsExactly("open", "first", "close 1007");
+    }
+
+    @Test
+    void shouldReleaseHeldFramesWhenConnectionClosesBeforeResponseIsWritten() {
+        List<String> received = new ArrayList<>();
+        server.onMessage((_, message) -> received.add(message));
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        HeldWrites held = new HeldWrites();
+        channel.pipeline().addFirst(held);
+        channel.writeInbound(encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")));
+        List<WebSocketFrame> frames = new ArrayList<>();
+        channel.pipeline().addBefore("framesBeforeOpen", "frames", new ChannelInboundHandlerAdapter() {
+            @Override
+            public void channelRead(ChannelHandlerContext context, Object message) {
+                if (message instanceof WebSocketFrame frame) {
+                    frames.add(frame);
+                }
+                context.fireChannelRead(message);
+            }
+        });
+
+        channel.writeInbound(encode(new WebSocket13FrameEncoder(true), new TextWebSocketFrame("held")));
+        channel.close();
+        held.release();
+
+        assertThat(frames).as("Held frames").singleElement()
+            .satisfies(frame -> assertThat(frame.refCnt()).as("Reference count").isZero());
+        assertThat(received).as("Messages should not be handled without a session").isEmpty();
+        assertThat(opened).as("Session should not be opened").isEmpty();
     }
 
     private static TextWebSocketFrame invalidUtf8Frame() {

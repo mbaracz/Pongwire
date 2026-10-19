@@ -2,6 +2,7 @@ package pl.mbaracz.pongwire;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -11,12 +12,14 @@ import io.netty.handler.codec.CodecException;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpRequestEncoder;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseDecoder;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.ContinuationWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocket13FrameEncoder;
 import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
@@ -381,6 +385,58 @@ class CompressionTest {
         );
 
         assertThat(closeFrames).as("Should fail the connection once").hasSize(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void shouldDecompressMessageSentInSameReadAsUpgradeRequestWhenResponseIsWrittenLater(boolean fragmented) {
+        List<String> received = new ArrayList<>();
+        server.onMessage((_, message) -> received.add(message));
+        FullHttpRequest request = Util.createHttpRequest("/");
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS, "permessage-deflate");
+        ByteBuf compressed = compress("Hello, compressed world");
+        int half = compressed.readableBytes() / 2;
+        WebSocketFrame[] frames = fragmented
+            ? new WebSocketFrame[]{
+                new TextWebSocketFrame(false, RSV1, compressed.retainedSlice(0, half)),
+                new ContinuationWebSocketFrame(true, 0, compressed.retainedSlice(half, compressed.readableBytes() - half))
+            }
+            : new WebSocketFrame[]{new TextWebSocketFrame(true, RSV1, compressed.retainedSlice())};
+        compressed.release();
+        EmbeddedChannel requestEncoder = Util.newEmbeddedChannel(new HttpRequestEncoder());
+        requestEncoder.writeOutbound(request);
+        EmbeddedChannel frameEncoder = Util.newEmbeddedChannel(new WebSocket13FrameEncoder(true));
+        frameEncoder.writeOutbound((Object[]) frames);
+        CompositeByteBuf read = Unpooled.compositeBuffer();
+        ByteBuf buffer;
+
+        while ((buffer = requestEncoder.readOutbound()) != null) {
+            read.addComponent(true, buffer);
+        }
+        while ((buffer = frameEncoder.readOutbound()) != null) {
+            read.addComponent(true, buffer);
+        }
+
+        // The compression decoder is installed only once the 101 response is written
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        AtomicBoolean holding = new AtomicBoolean(true);
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void flush(ChannelHandlerContext context) {
+                if (!holding.get()) {
+                    context.flush();
+                }
+            }
+        });
+        channel.writeInbound(read);
+        assertThat(received).as("Message should wait for the session").isEmpty();
+
+        holding.set(false);
+        channel.flush();
+        channel.releaseOutbound();
+
+        assertThat(received).as("Message should be decompressed").containsExactly("Hello, compressed world");
+        assertThat(channel.isOpen()).as("Connection should stay open").isTrue();
     }
 
     private static void recordCloseFrames(EmbeddedChannel channel, List<CloseWebSocketFrame> closeFrames) {
