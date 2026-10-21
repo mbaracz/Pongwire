@@ -443,6 +443,10 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
                     : status.reasonText();
                 context.writeAndFlush(new CloseWebSocketFrame(status, reason))
                     .addListener(ChannelFutureListener.CLOSE);
+            } else if (ClosingHandshake.fail(context.channel())) {
+                // The connection was closing gracefully. Its close frame is already sent and the frames of a failed
+                // connection are not read anymore, so nothing is left to wait for.
+                context.close();
             }
             return;
         }

@@ -6,7 +6,9 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.compression.DecompressionException;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.ContinuationWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.PingWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.PongWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -224,6 +226,79 @@ class PingPongTest {
 
         assertThat(written).as("Should write the text, the close frame and the Pong").hasSize(3);
         assertThat(written.get(2)).as("Should answer the deferred Ping").isInstanceOf(PongWebSocketFrame.class);
+        written.forEach(WebSocketFrame::release);
+    }
+
+    @Test
+    void shouldNotAnswerPingWhenValidatorFailsConnectionDuringGracefulClose() {
+        List<WebSocketSession<String, Object>> sessions = new ArrayList<>();
+        server.onOpen(sessions::add);
+        EmbeddedChannel channel = Util.connect(server);
+        List<WebSocketFrame> written = recordWrittenFrames(channel);
+        sessions.getFirst().close(WebSocketCloseStatus.NORMAL_CLOSURE.code(), "bye");
+
+        // The validator's close frame waits for the flush at the end of the read that also carries the Ping
+        Util.sendFromClient(
+            channel,
+            new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xff})),
+            new PingWebSocketFrame(Unpooled.copiedBuffer("ping", StandardCharsets.UTF_8))
+        );
+
+        assertThat(written).as("Should write nothing after the close frames").isNotEmpty().allMatch(CloseWebSocketFrame.class::isInstance);
+        written.forEach(WebSocketFrame::release);
+    }
+
+    @Test
+    void shouldNotAnswerPingWhenOversizedMessageFailsConnectionDuringGracefulClose() {
+        List<WebSocketSession<String, Object>> sessions = new ArrayList<>();
+        server.configure(configurer -> configurer.setMaxFrameSize(16).setMaxMessageSize(16)).onOpen(sessions::add);
+        EmbeddedChannel channel = Util.connect(server);
+        List<WebSocketFrame> written = recordWrittenFrames(channel);
+        sessions.getFirst().close(WebSocketCloseStatus.NORMAL_CLOSURE.code(), "bye");
+
+        // The aggregator writes its close frame without an exception, so only the written frame fails the connection
+        Util.sendFromClient(
+            channel,
+            new TextWebSocketFrame(false, 0, Unpooled.copiedBuffer("0123456789", StandardCharsets.UTF_8)),
+            new ContinuationWebSocketFrame(true, 0, Unpooled.copiedBuffer("0123456789", StandardCharsets.UTF_8)),
+            new PingWebSocketFrame(Unpooled.copiedBuffer("ping", StandardCharsets.UTF_8))
+        );
+
+        assertThat(written).as("Should write nothing after the close frames").hasSize(2).allMatch(CloseWebSocketFrame.class::isInstance);
+        written.forEach(WebSocketFrame::release);
+    }
+
+    @Test
+    void shouldCloseConnectionWhenDecompressionFailsDuringGracefulClose() {
+        List<WebSocketSession<String, Object>> sessions = new ArrayList<>();
+        server.onOpen(sessions::add);
+        EmbeddedChannel channel = Util.connect(server);
+        List<WebSocketFrame> written = recordWrittenFrames(channel);
+        sessions.getFirst().close(WebSocketCloseStatus.NORMAL_CLOSURE.code(), "bye");
+
+        // The compression decoder reports a corrupt message without a close frame of its own
+        channel.pipeline().fireExceptionCaught(new DecompressionException("corrupt"));
+
+        assertThat(channel.isOpen()).as("Should not wait for the close frame of a client that failed the connection").isFalse();
+        assertThat(written).as("Should only write the close frame of the graceful close").singleElement().isInstanceOf(CloseWebSocketFrame.class);
+        written.forEach(WebSocketFrame::release);
+    }
+
+    @Test
+    void shouldDropDeferredPongWhenConnectionFailsDuringGracefulClose() {
+        List<WebSocketSession<String, Object>> sessions = new ArrayList<>();
+        server.configure(configurer -> configurer.setWriteBufferWaterMark(1024, 2048)).onOpen(sessions::add);
+        EmbeddedChannel channel = Util.connect(server);
+        List<WebSocketFrame> written = recordWrittenFrames(channel);
+        OutboundGate gate = holdFlushes(channel);
+        channel.writeAndFlush(new TextWebSocketFrame("x".repeat(4096)));
+
+        Util.sendFromClient(channel, new PingWebSocketFrame(Unpooled.copiedBuffer("ping", StandardCharsets.UTF_8)));
+        sessions.getFirst().close(WebSocketCloseStatus.NORMAL_CLOSURE.code(), "bye");
+        Util.sendFromClient(channel, new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xff})));
+        gate.open(channel);
+
+        assertThat(written).as("Should not answer the deferred Ping of a failed connection").noneMatch(PongWebSocketFrame.class::isInstance);
         written.forEach(WebSocketFrame::release);
     }
 

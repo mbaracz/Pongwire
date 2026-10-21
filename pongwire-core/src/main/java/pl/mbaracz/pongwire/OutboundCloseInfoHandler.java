@@ -16,6 +16,7 @@ import java.time.Duration;
 final class OutboundCloseInfoHandler extends ChannelOutboundHandlerAdapter {
 
     private final Duration closeTimeout;
+    private boolean closeFrameWritten;
 
     OutboundCloseInfoHandler(Duration closeTimeout) {
         this.closeTimeout = closeTimeout;
@@ -27,10 +28,14 @@ final class OutboundCloseInfoHandler extends ChannelOutboundHandlerAdapter {
             int code = frame.statusCode() == -1 ? WebSocketCloseStatus.EMPTY.code() : frame.statusCode();
             context.channel().attr(CloseInfo.KEY).setIfAbsent(new CloseInfo(code, frame.reasonText()));
 
-            // The closing handshake started by the server schedules its own timeout before it writes the frame
-            if (ClosingHandshake.markFailed(context.channel())) {
+            if (closeFrameWritten) {
+                // A close frame after the first one fails the connection, also one that was closing gracefully
+                ClosingHandshake.fail(context.channel());
+            } else if (ClosingHandshake.markFailed(context.channel())) {
+                // The closing handshake started by the server schedules its own timeout before it writes the frame
                 ClosingHandshake.closeAfter(context.channel(), closeTimeout);
             }
+            closeFrameWritten = true;
         }
 
         context.write(message, promise);

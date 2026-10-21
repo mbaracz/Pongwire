@@ -97,6 +97,18 @@ final class ClosingHandshake {
         return channel.attr(STATE).setIfAbsent(State.SERVER_FAILED) == null;
     }
 
+    /**
+     * Fails the closing handshake the server started with {@link #start} after a protocol violation of the client,
+     * so its Pings are no longer answered. The timeout scheduled by {@link #start} still closes the connection.
+     * A closing handshake the client started stays as it is, the server already sends nothing more.
+     *
+     * @param channel the channel of the WebSocket connection.
+     * @return true if the closing handshake was graceful until now.
+     */
+    static boolean fail(Channel channel) {
+        return channel.attr(STATE).compareAndSet(State.SERVER_STARTED, State.SERVER_FAILED);
+    }
+
     static boolean markClientStarted(Channel channel) {
         return channel.attr(STATE).setIfAbsent(State.CLIENT_STARTED) == null;
     }
