@@ -233,7 +233,18 @@ class CompressionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {";", "permessage-deflate;", "permessage-deflate; =15", "permessage-deflate; client_max_window_bits=",
-        "permessage-deflate; client_max_window_bits=\"15", "permessage-deflate; client_max_window_bits=1\"5"})
+        "permessage-deflate; client_max_window_bits=\"15", "permessage-deflate; client_max_window_bits=1\"5",
+        // Names and values that are no tokens, which Netty would skip and negotiate the next offer
+        "=15, permessage-deflate", "\"permessage-deflate\"", "permessage deflate, permessage-deflate",
+        "permessage-deflate; client max_window_bits", "permessage-deflate; \"client_max_window_bits\"=15",
+        "permessage-deflate; client_max_window_bits=1 5", "permessage-deflate; client_max_window_bits= ",
+        "permessage-deflate; client_max_window_bits=\"1,5\"", "permessage-deflate; client_max_window_bits=\"1;5\"",
+        "permessage-deflate; client_max_window_bits=\"\"", "permessage-deflate; client_max_window_bits=\"1\\\"",
+        "permessage-deflate; client_max_window_bits=\"1\\\\5\"", "permessage-deflate; client_max_window_bits=\"1\\ 5\"",
+        // Malformed after a parameter that alone would only decline the offer
+        "permessage-deflate; client_max_window_bits=+15;, permessage-deflate",
+        "permessage-deflate; server_no_context_takeover=x; =1, permessage-deflate",
+        "permessage-deflate; a=1; a=2; b=\"3, permessage-deflate"})
     void shouldRejectHandshakeWhenExtensionHeaderIsMalformed(String header) {
         List<Throwable> failures = new ArrayList<>();
         List<Integer> rejections = new ArrayList<>();
@@ -281,6 +292,36 @@ class CompressionTest {
         assertThat(response.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS))
             .as("Should negotiate the well-formed offer")
             .isEqualTo("permessage-deflate");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "permessage-deflate; client_max_window_bits=\"1\\5\"",
+        "permessage-deflate ;\tclient_max_window_bits=\"15\"\t; server_no_context_takeover",
+        "permessage-deflate; client_max_window_bits = 15", "permessage-deflate; client_max_window_bits\t=\t\"15\"",
+        "x-unknown; flag; value=a.b!c, permessage-deflate; client_max_window_bits"
+    })
+    void shouldNegotiateOfferWithQuotedAndEscapedTokens(String offer) {
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        HttpResponse response = handshake(channel, offer);
+
+        assertThat(response.status()).as("Should switch protocols").isEqualTo(HttpResponseStatus.SWITCHING_PROTOCOLS);
+        assertThat(response.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS)).as("Should negotiate compression").startsWith("permessage-deflate");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"permessage-deflate; a=\"%s\"", "permessage-deflate; a=%s", "%s; a", "permessage-deflate; %s"})
+    void shouldUpgradeWhenOfferHasLongToken(String offer) {
+        List<Throwable> failures = new ArrayList<>();
+        server.onError((_, failure) -> failures.add(failure));
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        // Close to the limit of the request headers, 8 KiB by default
+        HttpResponse response = handshake(channel, offer.formatted("x".repeat(7000)));
+
+        assertThat(response.status()).as("Should switch protocols").isEqualTo(HttpResponseStatus.SWITCHING_PROTOCOLS);
+        assertThat(failures).as("No failure should be reported").isEmpty();
     }
 
     @Test

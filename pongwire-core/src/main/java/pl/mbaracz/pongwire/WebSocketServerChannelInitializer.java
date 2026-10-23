@@ -61,6 +61,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -74,6 +75,16 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
     private static final String SERVER_MAX_WINDOW_BITS = "server_max_window_bits";
     private static final String SERVER_NO_CONTEXT_TAKEOVER = "server_no_context_takeover";
     private static final Pattern WINDOW_BITS = Pattern.compile("8|9|1[0-5]");
+
+    // A token (RFC 9110, section 5.6.2), and a parameter with an optional value that is a token, possibly quoted
+    // (RFC 6455, section 9.1). Whitespace is allowed around the equals sign (RFC 2616, section 2.1).
+    // The quantifiers repeat character classes only: a repeated group would recurse once per character of a
+    // header the client controls. The escapes of a quoted value are checked in code for the same reason.
+    private static final String TOKEN_CHARACTERS = "!#$%&'*+.^_`|~0-9A-Za-z-";
+    private static final Pattern TOKEN = Pattern.compile("[" + TOKEN_CHARACTERS + "]+");
+    private static final Pattern PARAMETER = Pattern.compile(
+        "([" + TOKEN_CHARACTERS + "]+)(?:[ \t]*=[ \t]*(?:([" + TOKEN_CHARACTERS + "]+)|\"([" + TOKEN_CHARACTERS + "\\\\]+)\"))?"
+    );
 
     private final WebSocketServer<T, D> webSocketServer;
     private final SslContext sslContext;
@@ -468,66 +479,117 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
     }
 
     /**
-     * Keeps only the offers Netty parses correctly.
-     * Netty fails on an offer without a name, e.g. a header holding only a semicolon, before any handshaker sees it.
+     * Keeps only the offers the server may accept, in a form Netty parses correctly.
+     * Netty fails on an offer without a name, e.g. a header holding only a semicolon, before any handshaker sees it,
+     * and ignores names and values that are no tokens.
      * It also keeps the last of repeated parameters, accepts a value on the no-context-takeover flags
      * and parses window bits with a sign, all of which RFC 7692 (section 7) tells the server to decline.
      *
      * @param header the joined Sec-WebSocket-Extensions header.
-     * @return the well-formed offers, or null if there is none.
+     * @return the offers to negotiate, or null if there is none.
      * @throws IllegalArgumentException if the header violates the grammar of RFC 6455 (section 9.1), e.g. an offer
-     *                                  without a name, an empty parameter or an unbalanced quote.
+     *                                  without a name, a name or value that is no token or an unbalanced quote.
      */
     static String wellFormedOffers(String header) {
         List<String> offers = new ArrayList<>();
 
         // Empty list elements are ignored like in any HTTP list (RFC 9110, section 5.6.1)
-        for (String offer : header.split(",")) {
-            if (!offer.isBlank() && hasValidParameters(offer)) {
-                offers.add(offer.trim());
+        for (String element : header.split(",", -1)) {
+            String offer = trimWhitespace(element);
+
+            if (offer.isEmpty()) {
+                continue;
+            }
+
+            String negotiable = negotiableOffer(offer);
+
+            if (negotiable != null) {
+                offers.add(negotiable);
             }
         }
         return offers.isEmpty() ? null : String.join(", ", offers);
     }
 
-    private static boolean hasValidParameters(String offer) {
+    /**
+     * Checks one offer and returns it without quotes and escapes, which Netty does not remove,
+     * or null for an offer to decline.
+     */
+    private static String negotiableOffer(String offer) {
         String[] parts = offer.split(";", -1);
+        String extension = trimWhitespace(parts[0]);
 
-        if (parts[0].isBlank()) {
-            throw new IllegalArgumentException("Extension offer without a name: " + offer);
+        if (!TOKEN.matcher(extension).matches()) {
+            throw new IllegalArgumentException("Malformed extension name: " + offer);
         }
 
+        StringBuilder negotiable = new StringBuilder(extension);
         Set<String> names = new HashSet<>();
+        boolean declined = false;
 
         for (int i = 1; i < parts.length; i++) {
-            String[] parameter = parts[i].trim().split("=", 2);
-            String name = parameter[0].trim().toLowerCase(Locale.ROOT);
-            String value = parameter.length == 1 ? null : unquote(parameter[1].trim());
+            Matcher parameter = PARAMETER.matcher(trimWhitespace(parts[i]));
 
-            if (name.isEmpty() || value != null && value.isEmpty()) {
+            if (!parameter.matches()) {
                 throw new IllegalArgumentException("Malformed extension parameter: " + parts[i]);
             }
-            if (!names.add(name)) {
-                return false;
-            }
-            if (name.endsWith("_no_context_takeover") && value != null) {
-                return false;
-            }
-            if (name.endsWith("_max_window_bits") && (value != null || name.startsWith("server")) && !WINDOW_BITS.matcher(String.valueOf(value)).matches()) {
-                return false;
+
+            String name = parameter.group(1).toLowerCase(Locale.ROOT);
+            String quoted = parameter.group(3);
+            String value = quoted == null ? parameter.group(2) : unescape(quoted);
+
+            // An offer to decline is still read to its end, so a malformed header is rejected
+            // whatever the order of its parameters
+            declined |= !names.add(name)
+                || name.endsWith("_no_context_takeover") && value != null
+                || name.endsWith("_max_window_bits") && (value != null || name.startsWith("server")) && !WINDOW_BITS.matcher(String.valueOf(value)).matches();
+
+            negotiable.append("; ").append(parameter.group(1));
+            if (value != null) {
+                negotiable.append('=').append(value);
             }
         }
-        return true;
+        return declined ? null : negotiable.toString();
     }
 
-    private static String unquote(String value) {
-        boolean quoted = value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"");
-        String content = quoted ? value.substring(1, value.length() - 1) : value;
+    /**
+     * Removes the backslashes of a quoted value, each of which must escape a token character.
+     */
+    private static String unescape(String quoted) {
+        StringBuilder value = new StringBuilder(quoted.length());
 
-        if (content.indexOf('"') >= 0) {
-            throw new IllegalArgumentException("Malformed extension parameter value: " + value);
+        for (int i = 0; i < quoted.length(); i++) {
+            char character = quoted.charAt(i);
+
+            if (character == '\\') {
+                // The escaped character follows, and a backslash is no token character itself
+                if (i + 1 == quoted.length() || quoted.charAt(i + 1) == '\\') {
+                    throw new IllegalArgumentException("Malformed extension parameter value: " + quoted);
+                }
+                character = quoted.charAt(++i);
+            }
+            value.append(character);
         }
-        return content;
+        return value.toString();
+    }
+
+    /**
+     * Removes the spaces and tabs HTTP allows around list elements and parameters (RFC 9110, section 5.6.3).
+     */
+    private static String trimWhitespace(String value) {
+        int start = 0;
+        int end = value.length();
+
+        while (start < end && isWhitespace(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && isWhitespace(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isWhitespace(char character) {
+        return character == ' ' || character == '\t';
     }
 
     /**
