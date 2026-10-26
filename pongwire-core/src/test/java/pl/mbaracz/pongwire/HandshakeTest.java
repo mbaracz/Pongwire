@@ -239,6 +239,33 @@ class HandshakeTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"http://:8081/chat", "http://localhost:abc/chat", "http://user@localhost:8081/chat",
+        "http://[1]/chat", "http://example%ZZ/chat", "http:///chat"})
+    void shouldRespondWithBadRequestWhenAuthorityOfAbsoluteRequestTargetIsMalformed(String target) {
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest(target));
+
+        assertThat(result.response().status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+        assertThat(opened).as("Session should not be opened").isEmpty();
+    }
+
+    @Test
+    void shouldReportHostOfAbsoluteRequestTargetInsteadOfHostHeader() {
+        List<UpgradeRequest> upgrades = new ArrayList<>();
+        server.onUpgrade((upgradeRequest, _) -> {
+            upgrades.add(upgradeRequest);
+            return UpgradeResult.accept(null);
+        });
+        FullHttpRequest request = Util.createHttpRequest("http://target.example:8081/chat");
+        request.headers().set(HttpHeaderNames.HOST, "other.example");
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Should switch protocols").isEqualTo(HttpResponseStatus.SWITCHING_PROTOCOLS);
+        assertThat(upgrades).singleElement().satisfies(upgrade ->
+            assertThat(upgrade.getHeader("Host")).as("Host the request was sent to").isEqualTo("target.example:8081"));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"/chat#ignored", "/chat?token=abc#ignored", "/chat#", "http://localhost:8081/chat#ignored"})
     void shouldRespondWithBadRequestWhenRequestTargetHasFragment(String target) {
         HttpResponse response = sendRequest(Util.createHttpRequest(target));
@@ -248,7 +275,8 @@ class HandshakeTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://localhost:8081", "localhost:8081/chat", "local host", ""})
+    @ValueSource(strings = {"http://localhost:8081", "localhost:8081/chat", "local host", "",
+        "[1]", "[:::]", "[1:2:3:4:5:6:7:8:9]", "[v1.x]", "example%ZZ", "example%4", "example%", "user@example.com"})
     void shouldRespondWithBadRequestWhenHostHeaderIsMalformed(String host) {
         FullHttpRequest request = Util.createHttpRequest("/chat");
         request.headers().set(HttpHeaderNames.HOST, host);
@@ -269,7 +297,7 @@ class HandshakeTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[::1]:8081", "127.0.0.1", "chat.example.com:"})
+    @ValueSource(strings = {"[::1]:8081", "127.0.0.1", "chat.example.com:", "[::ffff:192.0.2.1]", "chat_server:8081", "ex%41mple.com"})
     void shouldUpgradeConnectionWhenHostHeaderIsAddressOrHasNoPort(String host) {
         FullHttpRequest request = Util.createHttpRequest("/chat");
         request.headers().set(HttpHeaderNames.HOST, host);
@@ -351,6 +379,37 @@ class HandshakeTest {
 
         assertThat(result.response().status()).as("Should reject the announced body").isEqualTo(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
         assertThat(rejections).as("Observer should see the rejection once").containsExactly(413);
+    }
+
+    @Test
+    void shouldReportUnsupportedExpectationToObserverWithItsStatus() {
+        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/chat");
+        request.headers().set(Util.getDefaultHeaders()).set(HttpHeaderNames.EXPECT, "unsupported");
+        List<Integer> rejections = observeRejections();
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Should reject the expectation").isEqualTo(HttpResponseStatus.EXPECTATION_FAILED);
+        assertThat(rejections).as("Observer should see the rejection once").containsExactly(417);
+        assertThat(opened).as("Session should not be opened").isEmpty();
+    }
+
+    @Test
+    void shouldRejectOversizedBodyWhenObserverFails() {
+        server.configure(configurer -> configurer.setMaxHandshakeHeaderSize(1024)).observer(new WebSocketServerObserver<>() {
+            @Override
+            public void handshakeRejected(int status) {
+                throw new IllegalStateException("observer failed");
+            }
+        });
+        FullHttpRequest request = new DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, HttpMethod.GET, "/chat", Unpooled.wrappedBuffer(new byte[2048])
+        );
+        request.headers().set(Util.getDefaultHeaders()).setInt(HttpHeaderNames.CONTENT_LENGTH, 2048);
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Should reject the body").isEqualTo(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
     }
 
     private List<Integer> observeRejections() {
