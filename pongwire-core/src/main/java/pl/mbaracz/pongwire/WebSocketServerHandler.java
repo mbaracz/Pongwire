@@ -44,7 +44,6 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -540,22 +539,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     }
 
     /**
-     * Checks that the Sec-WebSocket-Key header is a Base64-encoded 16-byte value (RFC 6455, section 4.1).
-     *
-     * @param request the HTTP request.
-     * @return true if the key is valid, false otherwise.
-     */
-    private static boolean isValidKey(FullHttpRequest request) {
-        String key = request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_KEY);
-
-        try {
-            return key != null && Base64.getDecoder().decode(key).length == 16;
-        } catch (IllegalArgumentException ignored) {
-            return false;
-        }
-    }
-
-    /**
      * Returns the raw path of the request target without its query string.
      * The origin form is accepted, e.g. {@code /chat?token=1}, and the absolute form with an http or https scheme,
      * which RFC 6455 (section 4.1) allows and a client behind a proxy sends.
@@ -832,6 +815,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             return;
         }
 
+        // Netty would choose the handshake by the first of the versions
+        if (HandshakeHeaders.repeatsVersion(request)) {
+            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
+            return;
+        }
+
         WebSocketServerConfiguration<T> configuration = webSocketServer.getConfiguration();
 
         // Netty selects the first subprotocol requested by the client that is also supported (RFC 6455, section 4.2.2)
@@ -865,7 +854,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             return;
         }
 
-        if (!isValidKey(request)) {
+        if (!HandshakeHeaders.hasValidKey(request)) {
             sendResponse(context, HttpResponseStatus.BAD_REQUEST);
             return;
         }

@@ -537,6 +537,31 @@ class HandshakeTest {
     }
 
     @Test
+    void shouldRespondWithBadRequestAndCloseWhenKeyIsRepeated() {
+        FullHttpRequest request = Util.createHttpRequest("/chat");
+        request.headers().add(HttpHeaderNames.SEC_WEBSOCKET_KEY, request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_KEY));
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Should reject the handshake").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
+        assertThat(opened).as("Session should not be opened").isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"13", "8"})
+    void shouldRespondWithBadRequestAndCloseWhenVersionIsRepeated(String secondVersion) {
+        FullHttpRequest request = Util.createHttpRequest("/chat");
+        request.headers().add(HttpHeaderNames.SEC_WEBSOCKET_VERSION, secondVersion);
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Should reject the handshake").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
+        assertThat(opened).as("Session should not be opened").isEmpty();
+    }
+
+    @Test
     void shouldRespondWithBadRequestAndCloseWhenKeyIsMissing() {
         FullHttpRequest request = Util.createHttpRequest("/chat");
         request.headers().remove(HttpHeaderNames.SEC_WEBSOCKET_KEY);
