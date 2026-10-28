@@ -40,8 +40,6 @@ import javax.net.ssl.SSLSession;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -70,10 +68,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     private static final Logger LOGGER = LoggerFactory.getLogger(WebSocketServerHandler.class);
 
     private static final String OUTBOUND_CLOSE_INFO = "outboundCloseInfo";
-
-    // The characters of a host name, an IPv4 address or a bracketed IPv6 address, with an optional port
-    // (RFC 3986, section 3.2.2). isValidHost() checks what the characters alone do not show.
-    private static final Pattern HOST = Pattern.compile("(\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9._~%!$&'()*+,;=-]+)(:[0-9]*)?");
 
     private final BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender;
     private final WebSocketServer<T, D> webSocketServer;
@@ -505,115 +499,14 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // exactly one and with the syntax of a host and an optional port (RFC 9112, section 3.2)
         if (request.protocolVersion().compareTo(HttpVersion.HTTP_1_1) < 0) return false;
         List<String> hosts = request.headers().getAll(HttpHeaderNames.HOST);
-        if (hosts.size() != 1 || !isValidHost(hosts.getFirst())) return false;
+        if (hosts.size() != 1 || !RequestTarget.isValidHost(hosts.getFirst())) return false;
 
         // Both headers are comma separated token lists compared case-insensitively (RFC 6455, section 4.2.1)
         HttpHeaders headers = request.headers();
         if (!headers.containsValue(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true)) return false;
         if (!headers.containsValue(HttpHeaderNames.CONNECTION, HttpHeaderValues.UPGRADE, true)) return false;
 
-        return webSocketServer.getPath().equals(getRequestPath(request));
-    }
-
-    /**
-     * Checks that the client requests one of the configured subprotocols.
-     * The header may list several, separated by commas (RFC 6455, section 4.1).
-     *
-     * @param request   the HTTP request.
-     * @param supported the configured subprotocols.
-     * @return true if one of the requested subprotocols is supported.
-     */
-    private static boolean requestsSupportedSubprotocol(FullHttpRequest request, List<String> supported) {
-        String header = request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL);
-
-        if (header == null) {
-            return false;
-        }
-
-        for (String requested : header.split(",")) {
-            if (supported.contains(requested.trim())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Returns the raw path of the request target without its query string.
-     * The origin form is accepted, e.g. {@code /chat?token=1}, and the absolute form with an http or https scheme,
-     * which RFC 6455 (section 4.1) allows and a client behind a proxy sends.
-     * An absolute target is rewritten to its origin form, so the upgrade request sees the same path and query,
-     * and its host replaces the Host header.
-     * A fragment is not allowed in either form (RFC 6455, section 3), and a target like {@code //evil.example/chat}
-     * parses with an authority, so it does not match {@code /chat} either.
-     *
-     * @param request the HTTP request.
-     * @return the request path, or null if the request target is malformed or in neither form.
-     */
-    private static String getRequestPath(FullHttpRequest request) {
-        URI uri;
-
-        try {
-            uri = URI.create(request.uri());
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
-
-        if (uri.getRawFragment() != null) {
-            return null;
-        }
-
-        if (request.uri().startsWith("/")) {
-            return uri.getRawAuthority() == null ? uri.getRawPath() : null;
-        }
-
-        String scheme = uri.getScheme();
-        boolean http = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
-
-        // Java reads an authority it cannot parse as a host, like an empty host or a port that is no number,
-        // as an opaque name, and one with user information is not allowed in HTTP (RFC 9110, section 4.2.4)
-        if (!http || uri.getRawAuthority() == null || !isValidHost(uri.getRawAuthority()) || uri.getRawPath() == null) {
-            return null;
-        }
-
-        // An absolute target without a path means the root (RFC 9112, section 3.2.2)
-        String path = uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
-        request.setUri(uri.getRawQuery() == null ? path : path + "?" + uri.getRawQuery());
-        // The host of an absolute target replaces the Host header (RFC 9112, section 3.2.2)
-        request.headers().set(HttpHeaderNames.HOST, uri.getRawAuthority());
-        return path;
-    }
-
-    /**
-     * Checks the syntax of a host with an optional port, as in the Host header (RFC 9112, section 3.2).
-     *
-     * @param host the host and optional port.
-     * @return true if the host is a valid host name or address.
-     */
-    private static boolean isValidHost(String host) {
-        if (!HOST.matcher(host).matches()) {
-            return false;
-        }
-
-        if (host.startsWith("[")) {
-            try {
-                // Java checks the structure of the address, e.g. the number of its groups
-                new URI("http://" + host.substring(0, host.indexOf(']') + 1));
-                return true;
-            } catch (URISyntaxException exception) {
-                return false;
-            }
-        }
-
-        // A percent sign starts an escape of two hexadecimal digits
-        for (int percent = host.indexOf('%'); percent >= 0; percent = host.indexOf('%', percent + 3)) {
-            if (percent + 2 >= host.length()
-                || Character.digit(host.charAt(percent + 1), 16) < 0
-                || Character.digit(host.charAt(percent + 2), 16) < 0) {
-                return false;
-            }
-        }
-        return true;
+        return webSocketServer.getPath().equals(RequestTarget.getPath(request));
     }
 
     /**
@@ -865,7 +758,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, String.join(", ", requestedSubprotocols));
         }
 
-        if (!supportedSubprotocols.isEmpty() && !requestsSupportedSubprotocol(request, supportedSubprotocols)) {
+        if (!supportedSubprotocols.isEmpty() && !HandshakeHeaders.requestsSupportedSubprotocol(request, supportedSubprotocols)) {
             sendResponse(context, HttpResponseStatus.BAD_REQUEST);
             return;
         }

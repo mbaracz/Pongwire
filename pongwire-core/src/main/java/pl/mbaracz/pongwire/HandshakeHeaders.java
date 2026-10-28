@@ -36,4 +36,27 @@ final class HandshakeHeaders {
     static boolean repeatsVersion(HttpRequest request) {
         return request.headers().getAll(HttpHeaderNames.SEC_WEBSOCKET_VERSION).size() > 1;
     }
+
+    /**
+     * Checks that the client requests one of the configured subprotocols.
+     * The header may list several, separated by commas (RFC 6455, section 4.1).
+     *
+     * @param request   the HTTP request.
+     * @param supported the configured subprotocols.
+     * @return true if one of the requested subprotocols is supported.
+     */
+    static boolean requestsSupportedSubprotocol(HttpRequest request, List<String> supported) {
+        String header = request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL);
+
+        if (header == null) {
+            return false;
+        }
+
+        for (String requested : header.split(",")) {
+            if (supported.contains(requested.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
