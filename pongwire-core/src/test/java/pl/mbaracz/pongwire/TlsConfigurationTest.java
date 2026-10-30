@@ -76,7 +76,7 @@ class TlsConfigurationTest {
         // The JDK reports both curves as EdDSA, an Ed448 key checked as Ed25519 would be rejected as a mismatch
         PublicKey publicKey = KeyPairGenerator.getInstance(curve).generateKeyPair().getPublic();
 
-        assertThat(WebSocketServerChannelInitializer.signatureAlgorithm(publicKey)).isEqualTo(curve);
+        assertThat(ServerSslContext.signatureAlgorithm(publicKey)).isEqualTo(curve);
     }
 
     private static WebSocketServer<String, Object> newServer(TlsConfiguration configuration) {
