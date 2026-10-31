@@ -80,7 +80,12 @@ class HandshakeTest {
         ByteBuf buffer;
 
         while ((buffer = requestEncoder.readOutbound()) != null) {
-            channel.writeInbound(buffer);
+            // The server may close the connection before it has read the whole request
+            if (channel.isOpen()) {
+                channel.writeInbound(buffer);
+            } else {
+                buffer.release();
+            }
         }
 
         EmbeddedChannel responseDecoder = Util.newEmbeddedChannel(new HttpResponseDecoder());
@@ -410,6 +415,147 @@ class HandshakeTest {
         PipelineResult result = sendRequestThroughPipeline(request);
 
         assertThat(result.response().status()).as("Should reject the body").isEqualTo(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
+    }
+
+    @Test
+    void shouldAnnounceCloseAndEmptyBodyWhenRequestIsRejected() {
+        FullHttpRequest request = Util.createHttpRequest("/other");
+
+        assertIsLastResponseWithoutBody(sendRequestThroughPipeline(request), HttpResponseStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void shouldAnnounceCloseAndEmptyBodyWhenOriginIsNotAllowed() {
+        server.configure(configurer -> configurer.setAllowedOrigins("https://chat.example"));
+        FullHttpRequest request = Util.createHttpRequest("/chat");
+        request.headers().set(HttpHeaderNames.ORIGIN, "https://evil.example");
+
+        assertIsLastResponseWithoutBody(sendRequestThroughPipeline(request), HttpResponseStatus.FORBIDDEN);
+    }
+
+    @Test
+    void shouldAnnounceCloseAndEmptyBodyWhenUpgradeHandlerFails() {
+        server.onUpgrade((_, _) -> {
+            throw new IllegalStateException("handler failed");
+        });
+
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest("/chat"));
+
+        assertIsLastResponseWithoutBody(result, HttpResponseStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    void shouldNameUpgradeProtocolWhenVersionIsUnsupported() {
+        FullHttpRequest request = Util.createHttpRequest("/chat");
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_VERSION, "8");
+
+        PipelineResult result = sendRequestThroughPipeline(request);
+
+        assertThat(result.response().status()).as("Status").isEqualTo(HttpResponseStatus.UPGRADE_REQUIRED);
+        assertThat(result.response().headers().get(HttpHeaderNames.UPGRADE)).as("Protocol to upgrade to").isEqualTo("websocket");
+        assertThat(result.response().headers().get(HttpHeaderNames.SEC_WEBSOCKET_VERSION)).as("Supported version").isEqualTo("13");
+        assertThat(result.response().headers().containsValue(HttpHeaderNames.CONNECTION, HttpHeaderValues.UPGRADE, true))
+            .as("Upgrade should be listed as a connection option").isTrue();
+        assertThat(result.response().headers().containsValue(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE, true))
+            .as("Should announce the close").isTrue();
+        assertThat(result.response().headers().get(HttpHeaderNames.CONTENT_LENGTH)).as("Body length").isEqualTo("0");
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
+    }
+
+    @Test
+    void shouldKeepHeadersOfUpgradeHandlerButAnnounceCloseAndEmptyBodyWhenUpgradeIsRejected() {
+        server.onUpgrade((_, response) -> {
+            response.setStatus(401)
+                .setHeader("WWW-Authenticate", "Bearer")
+                .setHeader("Connection", "keep-alive")
+                .setHeader("Content-Length", "42");
+            return UpgradeResult.reject();
+        });
+
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest("/chat"));
+
+        assertIsLastResponseWithoutBody(result, HttpResponseStatus.UNAUTHORIZED);
+        assertThat(result.response().headers().get("WWW-Authenticate")).as("Header of the upgrade handler").isEqualTo("Bearer");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {204, 304})
+    void shouldLeaveOutBodyLengthWhenUpgradeIsRejectedWithStatusThatForbidsIt(int status) {
+        server.onUpgrade((_, response) -> {
+            response.setStatus(status);
+            return UpgradeResult.reject();
+        });
+
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest("/chat"));
+
+        assertThat(result.response().status().code()).as("Status").isEqualTo(status);
+        assertThat(result.response().headers().contains(HttpHeaderNames.CONTENT_LENGTH)).as("Body length").isFalse();
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
+    }
+
+    @Test
+    void shouldListUpgradeAsConnectionOptionWhenUpgradeHandlerRejectsWithUpgradeHeader() {
+        server.onUpgrade((_, response) -> {
+            response.setStatus(426).setHeader("Upgrade", "websocket").setHeader("Connection", "Upgrade");
+            return UpgradeResult.reject();
+        });
+
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest("/chat"));
+
+        assertThat(result.response().status()).as("Status").isEqualTo(HttpResponseStatus.UPGRADE_REQUIRED);
+        assertThat(result.response().headers().getAll(HttpHeaderNames.CONNECTION)).as("Connection options").containsExactly("upgrade", "close");
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
+    }
+
+    @Test
+    void shouldLeaveOutTransferEncodingOfUpgradeHandlerWhenUpgradeIsRejected() {
+        server.onUpgrade((_, response) -> {
+            response.setStatus(403).setHeader("Transfer-Encoding", "chunked");
+            return UpgradeResult.reject();
+        });
+
+        PipelineResult result = sendRequestThroughPipeline(Util.createHttpRequest("/chat"));
+
+        assertIsLastResponseWithoutBody(result, HttpResponseStatus.FORBIDDEN);
+        assertThat(result.response().headers().contains(HttpHeaderNames.TRANSFER_ENCODING))
+            .as("A response with a body length has no transfer encoding").isFalse();
+    }
+
+    @Test
+    void shouldCloseConnectionAfterRejectingUnsupportedExpectation() {
+        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/chat");
+        request.headers().set(Util.getDefaultHeaders()).set(HttpHeaderNames.EXPECT, "unsupported");
+
+        assertIsLastResponseWithoutBody(sendRequestThroughPipeline(request), HttpResponseStatus.EXPECTATION_FAILED);
+    }
+
+    @Test
+    void shouldCloseConnectionAfterRejectingOversizedBody() {
+        server.configure(configurer -> configurer.setMaxHandshakeHeaderSize(1024));
+        FullHttpRequest request = new DefaultFullHttpRequest(
+            HttpVersion.HTTP_1_1, HttpMethod.GET, "/chat", Unpooled.wrappedBuffer(new byte[2048])
+        );
+        request.headers().set(Util.getDefaultHeaders()).setInt(HttpHeaderNames.CONTENT_LENGTH, 2048);
+
+        assertIsLastResponseWithoutBody(sendRequestThroughPipeline(request), HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
+    }
+
+    @Test
+    void shouldCloseConnectionAfterRejectingAnnouncedOversizedBody() {
+        server.configure(configurer -> configurer.setMaxHandshakeHeaderSize(1024));
+        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/chat");
+        request.headers().set(Util.getDefaultHeaders())
+            .set(HttpHeaderNames.EXPECT, HttpHeaderValues.CONTINUE)
+            .setInt(HttpHeaderNames.CONTENT_LENGTH, 2048);
+
+        assertIsLastResponseWithoutBody(sendRequestThroughPipeline(request), HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
+    }
+
+    private static void assertIsLastResponseWithoutBody(PipelineResult result, HttpResponseStatus status) {
+        assertThat(result.response().status()).as("Status").isEqualTo(status);
+        assertThat(result.response().headers().getAll(HttpHeaderNames.CONNECTION)).as("Should announce the close").containsExactly("close");
+        assertThat(result.response().headers().getAll(HttpHeaderNames.CONTENT_LENGTH)).as("Body length").containsExactly("0");
+        assertThat(result.channelOpen()).as("Connection should be closed").isFalse();
     }
 
     private List<Integer> observeRejections() {

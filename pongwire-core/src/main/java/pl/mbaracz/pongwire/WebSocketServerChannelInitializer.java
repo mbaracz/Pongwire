@@ -7,11 +7,11 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.WriteBufferWaterMark;
+import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpDecoderConfig;
 import io.netty.handler.codec.http.HttpMessage;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpRequestDecoder;
-import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseEncoder;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
@@ -122,12 +122,14 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
         pipeline.addLast(new HttpRequestDecoder(httpConfig));
         pipeline.addLast(new HttpResponseEncoder());
         // An upgrade request needs no body, so a body is not allowed to take more memory than the headers
-        pipeline.addLast(new HttpObjectAggregator(configuration.getMaxHandshakeHeaderSize()) {
+        // A rejected request is not upgraded, so the connection is closed instead of reading the rest of its body
+        pipeline.addLast(new HttpObjectAggregator(configuration.getMaxHandshakeHeaderSize(), true) {
             @Override
-            protected void handleOversizedMessage(ChannelHandlerContext context, HttpMessage oversized) throws Exception {
+            protected void handleOversizedMessage(ChannelHandlerContext context, HttpMessage oversized) {
                 // Answered with 413 here, so the handler never sees the request and reports it to the observer
                 notifyHandshakeRejected(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE.code());
-                super.handleOversizedMessage(context, oversized);
+                context.writeAndFlush(HandshakeRejection.response(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE))
+                    .addListener(ChannelFutureListener.CLOSE);
             }
 
             @Override
@@ -136,8 +138,10 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
 
                 // A request with an Expect header is answered here too, with 413 for a body past the limit
                 // or 417 for an expectation other than a continue
-                if (response instanceof HttpResponse rejection && rejection.status().code() >= 400) {
+                if (response instanceof FullHttpResponse rejection && rejection.status().code() >= 400) {
                     notifyHandshakeRejected(rejection.status().code());
+                    rejection.release();
+                    return HandshakeRejection.response(rejection.status());
                 }
                 return response;
             }

@@ -8,6 +8,7 @@ import java.util.TreeMap;
 
 /**
  * HTTP response sent when an upgrade is rejected.
+ * It has no body, and the server sets its Connection, Content-Length and Transfer-Encoding headers itself.
  */
 public final class UpgradeResponse {
 

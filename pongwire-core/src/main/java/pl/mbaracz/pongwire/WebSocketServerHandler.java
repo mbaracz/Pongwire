@@ -742,8 +742,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // Netty would also accept the drafts 7 and 8, and Hixie handshakes without a version.
         if (handshaker == null || handshaker.version() != WebSocketVersion.V13) {
             notifyObserver(observer -> observer.handshakeRejected(HttpResponseStatus.UPGRADE_REQUIRED.code()));
-            WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(context.channel())
-                .addListener(ChannelFutureListener.CLOSE);
+            context.writeAndFlush(HandshakeRejection.unsupportedVersion()).addListener(ChannelFutureListener.CLOSE);
             return;
         }
 
@@ -778,7 +777,10 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
                 // A missing result rejects the upgrade too, so the client still gets a response
                 if (result == null || !result.isAccepted()) {
-                    rejection = createHttpResponse(upgradeResponse);
+                    rejection = HandshakeRejection.response(
+                        HttpResponseStatus.valueOf(upgradeResponse.getStatus()),
+                        upgradeResponse.getHeaders()
+                    );
                 }
             } catch (RuntimeException exception) {
                 // Reported once the response is written, as closeOnException must not drop the pending response
@@ -928,17 +930,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         SSLSession sslSession = sslHandler == null ? null : sslHandler.engine().getSession();
 
         return new UpgradeRequest(query.path(), query.parameters(), cookies, headers, remoteAddress, sslSession);
-    }
-
-    private HttpResponse createHttpResponse(UpgradeResponse upgradeResponse) {
-        HttpResponse response = new DefaultFullHttpResponse(
-            HttpVersion.HTTP_1_1,
-            HttpResponseStatus.valueOf(upgradeResponse.getStatus())
-        );
-        upgradeResponse.getHeaders().forEach((name, values) ->
-            values.forEach(value -> response.headers().add(name, value))
-        );
-        return response;
     }
 
     /**
@@ -1454,7 +1445,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
      */
     private ChannelFuture sendResponse(ChannelHandlerContext context, HttpResponseStatus status) {
         notifyObserver(observer -> observer.handshakeRejected(status.code()));
-        DefaultFullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status);
-        return context.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+        return context.writeAndFlush(HandshakeRejection.response(status)).addListener(ChannelFutureListener.CLOSE);
     }
 }
