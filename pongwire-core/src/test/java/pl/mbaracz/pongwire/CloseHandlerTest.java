@@ -3,6 +3,7 @@ package pl.mbaracz.pongwire;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,21 @@ class CloseHandlerTest {
                 .setMessageEncoder(PlainTextMessageEncoder.INSTANCE)
             )
             .onClose((_, reason, code) -> closes.add(new Close(code, reason)));
+    }
+
+    @Test
+    void shouldReportFailureOfClosingConnectionBeforeItsClosure() {
+        List<String> events = new ArrayList<>();
+        server
+            .onError((_, failure) -> events.add("error " + failure.getClass().getSimpleName()))
+            .onClose((_, _, code) -> events.add("close " + code));
+        EmbeddedChannel channel = Util.connect(server);
+
+        // The frame aggregator reports the incomplete message while the connection closes
+        Util.sendFromClient(channel, new TextWebSocketFrame(false, 0, "first"));
+        channel.close();
+
+        assertThat(events).as("Callbacks").containsExactly("error PrematureChannelClosureException", "close 1006");
     }
 
     @Test

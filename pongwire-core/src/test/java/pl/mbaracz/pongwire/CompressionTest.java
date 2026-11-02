@@ -584,6 +584,23 @@ class CompressionTest {
     }
 
     @Test
+    void shouldReportSessionClosedOnceWhenCompressedMessageIsCorrupted() {
+        List<String> events = new ArrayList<>();
+        server
+            .onError((_, failure) -> events.add("error " + failure.getClass().getSimpleName()))
+            .onClose((_, _, code) -> events.add("close " + code));
+        EmbeddedChannel channel = connectWithCompression(server);
+
+        // Netty's decompressor fails once more when it is cleaned up at the close of the connection
+        Util.sendFromClient(channel, new TextWebSocketFrame(true, RSV1, Unpooled.wrappedBuffer(new byte[]{1, 2, 3, 4, 5, 6, 7, 8})));
+        channel.releaseOutbound();
+
+        assertThat(channel.isOpen()).as("Connection should be closed").isFalse();
+        assertThat(events).as("Callbacks").containsExactly("error DecompressionException", "close 1007");
+        assertThat(server.getSessionCount()).as("Session should be removed").isZero();
+    }
+
+    @Test
     void shouldCloseConnectionWith1007WhenCompressedMessageIsCorrupted() {
         List<String> received = new ArrayList<>();
         server.onMessage((_, message) -> received.add(message));

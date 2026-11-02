@@ -6,7 +6,6 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelId;
 import io.netty.channel.ChannelOutboundBuffer;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
@@ -88,6 +87,9 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     // so a close frame and the following channelInactive() report it only once
     private WebSocketSession<T, D> openedSession;
     private boolean closeHandled;
+
+    // Whether the close of the channel was handled, by channelInactive() or by handlerRemoved()
+    private boolean channelClosedHandled;
 
     // The close callback of the session, the only one that still runs when the callback executor rejects it,
     // and whether a rejection was already reported, so a rejected backlog is reported once
@@ -301,8 +303,23 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
     @Override
     public void channelInactive(ChannelHandlerContext context) {
-        ChannelId channelId = context.channel().id();
-        LOGGER.debug("Channel with id {} is now inactive", channelId);
+        handleChannelClosed(context);
+    }
+
+    @Override
+    public void handlerRemoved(ChannelHandlerContext context) {
+        // channelInactive() does not arrive when a handler before this one fails in it, like Netty's decompressor
+        // after a corrupt message. Netty removes the handlers of a closed channel after that event.
+        handleChannelClosed(context);
+    }
+
+    private void handleChannelClosed(ChannelHandlerContext context) {
+        if (channelClosedHandled) {
+            return;
+        }
+
+        channelClosedHandled = true;
+        LOGGER.debug("Channel with id {} is closed", context.channel().id());
 
         cancelHandshakeTimeout();
         cancelHeartbeatTimeout();
@@ -364,6 +381,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
     @Override
     public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
+        // A decoder that failed can fail again when the closed connection cleans it up, like Netty's decompressor
+        if (cause instanceof DecoderException && !context.channel().isActive()) {
+            LOGGER.debug("Decoder failed in closed channel with id {}: {}", context.channel().id(), cause.toString());
+            return;
+        }
+
         handleFailure(context, cause);
     }
 
