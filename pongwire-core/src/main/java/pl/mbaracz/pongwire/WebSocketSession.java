@@ -231,7 +231,7 @@ public class WebSocketSession<T, D> {
         };
 
         if (!future.isDone()) {
-            future.addListener(_ -> once.run());
+            future.addListener(ignored -> once.run());
         }
 
         if (future.isDone()) {

@@ -33,10 +33,10 @@ final class SessionTopicRegistry<T, D> {
         Objects.requireNonNull(topic, "Topic must not be null!");
         long attempt = ++attempts;
 
-        if (topics.computeIfAbsent(topic, _ -> new HashSet<>()).add(session)) {
+        if (topics.computeIfAbsent(topic, ignored -> new HashSet<>()).add(session)) {
             subscriberSnapshots.remove(topic);
         }
-        sessionTopics.computeIfAbsent(session, _ -> new HashMap<>()).put(topic, attempt);
+        sessionTopics.computeIfAbsent(session, ignored -> new HashMap<>()).put(topic, attempt);
         return attempt;
     }
 
@@ -113,7 +113,7 @@ final class SessionTopicRegistry<T, D> {
             return List.of();
         }
 
-        return subscriberSnapshots.computeIfAbsent(topic, _ -> List.copyOf(subscribers));
+        return subscriberSnapshots.computeIfAbsent(topic, ignored -> List.copyOf(subscribers));
     }
 
     /**

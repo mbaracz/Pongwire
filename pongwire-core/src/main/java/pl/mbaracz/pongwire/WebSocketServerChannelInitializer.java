@@ -94,7 +94,7 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
 
             // Registered before the engine is created, so a failing setup, which closes the connection, releases the slot
             Runnable release = maxConcurrentTlsHandshakes > 0 ? releaseTlsHandshakeOnce() : () -> {};
-            channel.closeFuture().addListener(_ -> release.run());
+            channel.closeFuture().addListener(ignored -> release.run());
 
             SslHandler sslHandler = sslContext.newHandler(channel.alloc());
             // The server's handshake timeout runs from the accept and covers the TLS handshake too, so Netty's fixed

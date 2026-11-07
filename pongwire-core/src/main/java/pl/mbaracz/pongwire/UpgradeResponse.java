@@ -31,7 +31,7 @@ public final class UpgradeResponse {
     }
 
     public UpgradeResponse addHeader(String name, String value) {
-        headers.computeIfAbsent(name, _ -> new ArrayList<>()).add(value);
+        headers.computeIfAbsent(name, ignored -> new ArrayList<>()).add(value);
         return this;
     }
 

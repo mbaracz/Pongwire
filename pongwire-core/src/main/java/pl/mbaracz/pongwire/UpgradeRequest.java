@@ -115,10 +115,10 @@ public final class UpgradeRequest {
             : new LinkedHashMap<>();
 
         source.forEach((name, values) -> copy
-            .computeIfAbsent(name, _ -> new ArrayList<>())
+            .computeIfAbsent(name, ignored -> new ArrayList<>())
             .addAll(values));
 
-        copy.replaceAll((_, values) -> List.copyOf(values));
+        copy.replaceAll((ignored, values) -> List.copyOf(values));
 
         return Collections.unmodifiableMap(copy);
     }

@@ -318,7 +318,7 @@ public class WebSocketServer<T, D> {
         private CompletionStage<Void> subscribe() {
             CompletionStage<Void> stage = broker.subscribe(topic, handler);
 
-            stage.whenComplete((_, failure) -> {
+            stage.whenComplete((ignored, failure) -> {
                 if (failure == null) {
                     subscribed.set(true);
                     dropIfRetired();
@@ -331,7 +331,7 @@ public class WebSocketServer<T, D> {
          * Gives the attempt up once the server's stage of it fails, e.g. by its timeout.
          */
         private void retireOnFailure(PendingBrokerOperation operation) {
-            operation.result.whenComplete((_, failure) -> {
+            operation.result.whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     retired.set(true);
                     dropIfRetired();
@@ -407,7 +407,7 @@ public class WebSocketServer<T, D> {
 
             BrokerSubscription subscription = brokerSubscriptions.computeIfAbsent(
                 topic,
-                _ -> new BrokerSubscription()
+                ignored -> new BrokerSubscription()
             );
 
             if (subscription.status == BrokerSubscriptionStatus.SUBSCRIBED) {
@@ -439,7 +439,7 @@ public class WebSocketServer<T, D> {
 
         // A failed broker subscription leaves the session unsubscribed, so the failed stage tells the whole truth.
         // The caller's stage completes after the rollback and the broker state settled, so its continuations see them.
-        CompletionStage<Void> settled = result.whenComplete((_, failure) -> {
+        CompletionStage<Void> settled = result.whenComplete((ignored, failure) -> {
             if (failure != null) {
                 synchronized (sessionTopicLock) {
                     // Only the membership of this attempt, a later subscribe of the session may own it now
@@ -615,7 +615,7 @@ public class WebSocketServer<T, D> {
         }
 
         for (WebSocketSession<T, D> session : subscribers) {
-            subscribersByLoop.computeIfAbsent(session.getChannelContext().executor(), _ -> new ArrayList<>()).add(session);
+            subscribersByLoop.computeIfAbsent(session.getChannelContext().executor(), ignored -> new ArrayList<>()).add(session);
         }
 
         subscribersByLoop.forEach((loop, sessions) -> {
@@ -638,7 +638,7 @@ public class WebSocketServer<T, D> {
         AtomicBoolean unsubscribeFailed = new AtomicBoolean();
         SubscribeAttempt attempt = new SubscribeAttempt(broker, topic, handler);
         PendingBrokerOperation operation = prepareBrokerOperation(topic,
-            () -> unsubscribing.handle((_, failure) -> failure)
+            () -> unsubscribing.handle((ignored, failure) -> failure)
                 .thenCompose(failure -> {
                     // A failed unsubscribe keeps the broker and handler it worked on subscribed, which the subscription
                     // still holds, a timed-out one may still remove the handler later
@@ -660,7 +660,7 @@ public class WebSocketServer<T, D> {
 
         subscription.status = BrokerSubscriptionStatus.SUBSCRIBING;
         subscription.transition = operation.result;
-        subscription.settled = operation.result.whenComplete((_, failure) -> {
+        subscription.settled = operation.result.whenComplete((ignored, failure) -> {
             synchronized (sessionTopicLock) {
                 retireOnTimeout(subscription, handler, failure);
 
@@ -732,7 +732,7 @@ public class WebSocketServer<T, D> {
             return () -> broker.unsubscribe(topic, handler.get());
         }
 
-        return () -> subscribing.handle((_, failure) -> failure).thenCompose(failure -> {
+        return () -> subscribing.handle((ignored, failure) -> failure).thenCompose(failure -> {
             if (failure != null) {
                 return CompletableFuture.completedFuture(null);
             }
@@ -763,7 +763,7 @@ public class WebSocketServer<T, D> {
         subscription.transition = transition;
         subscription.broker = broker;
 
-        subscription.settled = transition.whenComplete((_, failure) -> {
+        subscription.settled = transition.whenComplete((ignored, failure) -> {
             synchronized (sessionTopicLock) {
                 retireOnTimeout(subscription, handler.get(), failure);
 
@@ -808,11 +808,11 @@ public class WebSocketServer<T, D> {
 
         CompletionStage<Void> predecessor = previous == null
             ? CompletableFuture.completedFuture(null)
-            : previous.handle((_, _) -> null);
+            : previous.handle((result, failure) -> null);
 
         CompletableFuture<Void> result = predecessor
-            .thenCompose(_ -> trigger)
-            .thenCompose(_ -> invokeBroker(invocation, configuration.getBrokerOperationTimeout()))
+            .thenCompose(ignored -> trigger)
+            .thenCompose(ignored -> invokeBroker(invocation, configuration.getBrokerOperationTimeout()))
             .toCompletableFuture();
 
         trackBrokerOperation(topic, result);
@@ -826,7 +826,7 @@ public class WebSocketServer<T, D> {
     private void trackBrokerOperation(String topic, CompletableFuture<Void> operation) {
         topicBrokerOperations.put(topic, operation);
 
-        operation.whenComplete((_, _) -> {
+        operation.whenComplete((result, failure) -> {
             synchronized (sessionTopicLock) {
                 topicBrokerOperations.remove(topic, operation);
             }
@@ -966,7 +966,7 @@ public class WebSocketServer<T, D> {
 
             Channel channel = serverChannel;
 
-            channel.closeFuture().addListener(_ -> {
+            channel.closeFuture().addListener(ignored -> {
                 synchronized (lifecycleLock) {
                     if (serverChannel == channel) {
                         serverChannel = null;
@@ -1240,7 +1240,7 @@ public class WebSocketServer<T, D> {
         AtomicBoolean accepted = new AtomicBoolean(true);
 
         if (address != null) {
-            connectionsByAddress.compute(address, (_, count) -> {
+            connectionsByAddress.compute(address, (ignored, count) -> {
                 int current = count == null ? 0 : count;
                 accepted.set(current < maxPerAddress);
                 return accepted.get() ? current + 1 : count;
@@ -1252,10 +1252,10 @@ public class WebSocketServer<T, D> {
             return false;
         }
 
-        channel.closeFuture().addListener(_ -> {
+        channel.closeFuture().addListener(ignored -> {
             connections.decrementAndGet();
             if (address != null) {
-                connectionsByAddress.computeIfPresent(address, (_, count) -> count == 1 ? null : count - 1);
+                connectionsByAddress.computeIfPresent(address, (key, count) -> count == 1 ? null : count - 1);
             }
         });
         return true;
@@ -1280,7 +1280,7 @@ public class WebSocketServer<T, D> {
             }
         }
 
-        startAll(transitions).whenComplete((_, failure) -> {
+        startAll(transitions).whenComplete((ignored, failure) -> {
             if (failure != null) {
                 LOGGER.warn("Failed to unsubscribe disconnected session from topic broker", failure);
             }

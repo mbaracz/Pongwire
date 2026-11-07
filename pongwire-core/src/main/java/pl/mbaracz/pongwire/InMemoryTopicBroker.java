@@ -22,14 +22,14 @@ final class InMemoryTopicBroker<T> implements TopicBroker<T> {
 
     private final Map<String, Set<TopicMessageHandler<T>>> topics = new ConcurrentHashMap<>();
     private final SerialDelivery[] deliveries = IntStream.range(0, DELIVERY_STRIPES)
-        .mapToObj(_ -> new SerialDelivery())
+        .mapToObj(ignored -> new SerialDelivery())
         .toArray(SerialDelivery[]::new);
 
     @Override
     public CompletionStage<Void> subscribe(String topic, TopicMessageHandler<T> handler) {
         Objects.requireNonNull(topic, "Topic must not be null!");
         Objects.requireNonNull(handler, "Topic message handler must not be null!");
-        topics.compute(topic, (_, handlers) -> {
+        topics.compute(topic, (ignored, handlers) -> {
             if (handlers == null) {
                 handlers = ConcurrentHashMap.newKeySet();
             }
@@ -43,7 +43,7 @@ final class InMemoryTopicBroker<T> implements TopicBroker<T> {
     public CompletionStage<Void> unsubscribe(String topic, TopicMessageHandler<T> handler) {
         Objects.requireNonNull(topic, "Topic must not be null!");
         Objects.requireNonNull(handler, "Topic message handler must not be null!");
-        topics.computeIfPresent(topic, (_, handlers) -> {
+        topics.computeIfPresent(topic, (ignored, handlers) -> {
             handlers.remove(handler);
             return handlers.isEmpty() ? null : handlers;
         });

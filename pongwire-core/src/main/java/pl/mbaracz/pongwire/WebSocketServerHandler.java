@@ -673,32 +673,18 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             return;
         }
 
-        WebSocketServerConfiguration<T> configuration = webSocketServer.getConfiguration();
-
         switch (frame) {
             case CloseWebSocketFrame closeFrame -> handleCloseFrame(context, closeFrame, session);
 
             case PingWebSocketFrame pingFrame -> answerPing(context, pingFrame);
 
-            case PongWebSocketFrame _ ->
+            case PongWebSocketFrame pongFrame ->
                 // A Pong needs no response (RFC 6455, section 5.5.3), but it answers a heartbeat ping
                 cancelHeartbeatTimeout();
 
-            case TextWebSocketFrame _, BinaryWebSocketFrame _ when ClosingHandshake.isClosing(context.channel()) -> {
-                // The session is closing, so messages the client sent before it got the close frame are discarded
-            }
+            case TextWebSocketFrame textFrame -> handleDataFrame(context, textFrame, session);
 
-            case TextWebSocketFrame textFrame when configuration.isAllowTextFrames() ->
-                handleMessageFrame(configuration.getMessageDecoder(), textFrame, session);
-
-            case BinaryWebSocketFrame binaryFrame when configuration.isAllowBinaryFrames() ->
-                handleMessageFrame(configuration.getMessageDecoder(), binaryFrame, session);
-
-            case TextWebSocketFrame _, BinaryWebSocketFrame _ -> {
-                // The endpoint does not accept this type of data (RFC 6455, section 7.4.1)
-                WebSocketCloseStatus status = WebSocketCloseStatus.INVALID_MESSAGE_TYPE;
-                session.close(status.code(), status.reasonText());
-            }
+            case BinaryWebSocketFrame binaryFrame -> handleDataFrame(context, binaryFrame, session);
 
             // A continuation is assembled before this handler, so one arriving here is out of place
             default -> handleFailure(context, new CorruptedWebSocketFrameException(
@@ -706,6 +692,34 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
                 "Unexpected " + frame.getClass().getSimpleName()
             ));
         }
+    }
+
+    /**
+     * Handles a text or binary frame, which the aggregator before this handler assembled to a whole message.
+     *
+     * @param context the channel handler context.
+     * @param frame   the text or binary frame.
+     * @param session the WebSocket session associated with the frame.
+     */
+    private void handleDataFrame(ChannelHandlerContext context, WebSocketFrame frame, WebSocketSession<T, D> session) {
+        // The session is closing, so messages the client sent before it got the close frame are discarded
+        if (ClosingHandshake.isClosing(context.channel())) {
+            return;
+        }
+
+        WebSocketServerConfiguration<T> configuration = webSocketServer.getConfiguration();
+        boolean allowed = frame instanceof TextWebSocketFrame
+            ? configuration.isAllowTextFrames()
+            : configuration.isAllowBinaryFrames();
+
+        if (allowed) {
+            handleMessageFrame(configuration.getMessageDecoder(), frame, session);
+            return;
+        }
+
+        // The endpoint does not accept this type of data (RFC 6455, section 7.4.1)
+        WebSocketCloseStatus status = WebSocketCloseStatus.INVALID_MESSAGE_TYPE;
+        session.close(status.code(), status.reasonText());
     }
 
     /**
@@ -808,7 +822,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             } catch (RuntimeException exception) {
                 // Reported once the response is written, as closeOnException must not drop the pending response
                 sendResponse(context, HttpResponseStatus.INTERNAL_SERVER_ERROR)
-                    .addListener(_ -> handleCallbackFailure(context, exception));
+                    .addListener(ignored -> handleCallbackFailure(context, exception));
                 return;
             }
 
@@ -943,7 +957,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
         Map<String, List<String>> headers = new LinkedHashMap<>();
         request.headers().forEach(entry -> headers
-            .computeIfAbsent(entry.getKey(), _ -> new ArrayList<>())
+            .computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>())
             .add(entry.getValue()));
 
         SocketAddress address = context.channel().remoteAddress();

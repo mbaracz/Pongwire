@@ -18,7 +18,8 @@
     </modules>
 
     <properties>
-        <maven.compiler.release>25</maven.compiler.release>
+        <maven.compiler.release>21</maven.compiler.release>
+        <maven.compiler.testRelease>25</maven.compiler.testRelease>
         <maven.javadoc.skip>true</maven.javadoc.skip>
         <maven.source.skip>true</maven.source.skip>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -141,7 +142,7 @@
                                     <version>[3.6.3,)</version>
                                 </requireMavenVersion>
                                 <requireJavaVersion>
-                                    <version>[${maven.compiler.release},)</version>
+                                    <version>[${maven.compiler.testRelease},)</version>
                                 </requireJavaVersion>
                                 <dependencyConvergence/>
                             </rules>

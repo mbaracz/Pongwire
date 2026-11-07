@@ -73,7 +73,7 @@ final class ClosingHandshake {
     static void closeAfter(Channel channel, Duration timeout) {
         ScheduledFuture<?> closeTimeout = channel.eventLoop()
             .schedule(() -> forceClose(channel), timeout.toNanos(), TimeUnit.NANOSECONDS);
-        channel.closeFuture().addListener(_ -> closeTimeout.cancel(false));
+        channel.closeFuture().addListener(ignored -> closeTimeout.cancel(false));
     }
 
     /**
