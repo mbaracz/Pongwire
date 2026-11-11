@@ -164,6 +164,7 @@
                                 <include>autobahn/**/*.yml</include>
                                 <include>pom.xml</include>
                                 <include>README.md</include>
+                                <include>docs/**/*.md</include>
                             </includes>
                             <trimTrailingWhitespace/>
                             <endWithNewline/>
