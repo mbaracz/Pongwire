@@ -71,9 +71,13 @@ Netty's decompressor.
 
 ## Documentation
 
-- [Authentication and session context](docs/handshake.md): the upgrade handler, the session context and allowed origins
+- [Authentication and session context](docs/handshake.md): the upgrade handler, the session context, allowed origins
+  and subprotocols
 - [JSON and pub/sub](docs/pubsub.md): the Jackson codec, topics and brokers
 - [Threading model](docs/threading.md): where callbacks and codecs run, and the callback executor
 - [Error handling](docs/errors.md): what `onError` receives and when a session is closed
 - [Backpressure and limits](docs/backpressure.md): slow clients, size limits and memory per connection
 - [Operations](docs/operations.md): heartbeat, idle timeout, shutdown and known limitations
+- [TLS](docs/tls.md): certificates, client certificates and handshake limits
+- [Compression](docs/compression.md): permessage-deflate settings, memory and use over TLS
+- [Observer and metrics](docs/observability.md): server events and the Micrometer meters

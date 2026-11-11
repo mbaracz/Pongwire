@@ -53,3 +53,14 @@ server.configure(config -> config
 An origin is accepted if it is in the list or matches the pattern, others get `403`.
 Browsers always send `Origin`, native and server clients usually do not, so a request without it is rejected once
 origins are checked, unless `setAllowMissingOrigin(true)` allows it.
+
+## Subprotocols
+
+```java
+server.configure(config -> config.setSubprotocols("chat.v2", "chat.v1"));
+```
+
+The handshake selects the first subprotocol the client requests that the server supports, and
+`session.getSubprotocol()` returns it.
+Once subprotocols are configured, a client that requests none of them is rejected with `400`.
+Without configured subprotocols the server selects none and `getSubprotocol()` returns `null`.
