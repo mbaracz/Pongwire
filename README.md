@@ -69,6 +69,13 @@ zlib does not support.
 A compressed message whose first fragment inflates to nothing, which RFC 7692 allows, is rejected with `1002` by
 Netty's decompressor.
 
+## Comparison
+
+Pongwire is a standalone library with built-in topics, liveness detection and backpressure.
+It has one path per server, no HTTP handling and no client.
+[How it compares](docs/comparison.md) with Java-WebSocket, Netty, Jetty, Undertow, Vert.x, Javalin, Spring and
+Tyrus, and when to use one of them instead.
+
 ## Documentation
 
 - [Authentication and session context](docs/handshake.md): the upgrade handler, the session context, allowed origins
@@ -82,3 +89,4 @@ Netty's decompressor.
 - [Compression](docs/compression.md): permessage-deflate settings, memory and use over TLS
 - [Observer and metrics](docs/observability.md): server events and the Micrometer meters
 - [Example application](docs/example.md): a chat server with TLS and authentication, and how to run it
+- [Comparison](docs/comparison.md): how Pongwire differs from other WebSocket servers for Java, and when to use them
