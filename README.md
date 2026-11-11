@@ -81,3 +81,4 @@ Netty's decompressor.
 - [TLS](docs/tls.md): certificates, client certificates and handshake limits
 - [Compression](docs/compression.md): permessage-deflate settings, memory and use over TLS
 - [Observer and metrics](docs/observability.md): server events and the Micrometer meters
+- [Example application](docs/example.md): a chat server with TLS and authentication, and how to run it

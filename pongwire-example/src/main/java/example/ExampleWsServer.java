@@ -17,12 +17,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Example WebSocket server with TLS, JSON and bearer token authentication.
+ * Example chat server with TLS, JSON, bearer token authentication and a topic every client is subscribed to.
  */
 public final class ExampleWsServer {
 
     private static final System.Logger LOGGER = System.getLogger(ExampleWsServer.class.getName());
     private static final int PORT = 8443;
+    private static final String TOPIC = "chat";
 
     private ExampleWsServer() {
     }
@@ -33,7 +34,8 @@ public final class ExampleWsServer {
         Path privateKey = Path.of(requiredEnvironment("TLS_PRIVATE_KEY"));
 
         ExecutorService callbackExecutor = Executors.newVirtualThreadPerTaskExecutor();
-        var server = new WebSocketServer<ChatMessage, SessionContext>("/chat")
+        var server = new WebSocketServer<ChatMessage, SessionContext>("/chat");
+        server
             .configure(config -> config
                 .setTlsConfiguration(TlsConfiguration.forPem(certificate, privateKey))
                 .setMessageDecoder(new JsonMessageDecoder<>(ChatMessage.class))
@@ -45,7 +47,6 @@ public final class ExampleWsServer {
                 .setBackpressurePolicy(BackpressurePolicy.REJECT_NEW)
                 .setUnwritableTimeout(Duration.ofSeconds(15))
                 .setCallbackExecutor(callbackExecutor)
-                .setCloseOnException(true)
             )
             .onUpgrade((request, response) -> {
                 if (!hasBearerToken(request, authToken)) {
@@ -55,16 +56,23 @@ public final class ExampleWsServer {
 
                 return UpgradeResult.accept(new SessionContext("api-client", request.getRemoteAddress()));
             })
-            .onOpen(session -> LOGGER.log(
-                System.Logger.Level.INFO,
-                "Connected {0} from {1}",
-                session.getContext().subject(),
-                session.getContext().remoteAddress()
-            ))
-            .onMessage((session, message) -> session
-                .sendMessageAsync(new ChatMessage(session.getContext().subject(), message.text()))
+            .onOpen(session -> {
+                LOGGER.log(
+                    System.Logger.Level.INFO,
+                    "Connected {0} from {1}",
+                    session.getContext().subject(),
+                    session.getContext().remoteAddress()
+                );
+                server.subscribe(session, TOPIC).exceptionally(error -> {
+                    LOGGER.log(System.Logger.Level.WARNING, "Could not subscribe the session", error);
+                    return null;
+                });
+            })
+            // The author comes from the authenticated session, not from the client
+            .onMessage((session, message) -> server
+                .publish(TOPIC, new ChatMessage(session.getContext().subject(), message.text()))
                 .exceptionally(error -> {
-                    LOGGER.log(System.Logger.Level.WARNING, "Could not send message", error);
+                    LOGGER.log(System.Logger.Level.WARNING, "Could not publish message", error);
                     return null;
                 }))
             .onWritabilityChanged((session, writable) -> LOGGER.log(
@@ -81,7 +89,8 @@ public final class ExampleWsServer {
                 "Disconnected {0}: {1} ({2})",
                 session.getContext().subject(),
                 reason,
-                code
+                // The message format would group the digits of the number
+                Integer.toString(code)
             ));
 
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform()
@@ -111,10 +120,11 @@ public final class ExampleWsServer {
         WebSocketServer<ChatMessage, SessionContext> server,
         ExecutorService callbackExecutor
     ) {
+        // Close callbacks may still be queued when stop() returns, so the executor is closed after it
         try {
-            if (server.isRunning()) {
-                server.stop();
-            }
+            server.stop();
+        } catch (IllegalStateException notRunning) {
+            LOGGER.log(System.Logger.Level.DEBUG, "Server was not running", notRunning);
         } finally {
             callbackExecutor.close();
         }
