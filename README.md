@@ -1,13 +1,16 @@
 # Pongwire
 
-Tiny production-ready WebSocket server for Java, powered by Netty.
+Small WebSocket server for Java, powered by Netty.
+
+Pongwire is pre-1.0 and its API can still change.
 
 ## Quick Start
 
-Add the core dependency to your project:
+Pongwire is not published to Maven Central yet.
+Build it with `mvn install`, which needs JDK 25 or later, and add the core dependency to your project.
+The libraries themselves run on Java 21 or later.
 
 ```xml
-
 <dependency>
     <groupId>pl.mbaracz</groupId>
     <artifactId>pongwire-core</artifactId>
@@ -60,8 +63,9 @@ in the [conformance workflow](.github/workflows/conformance.yml).
 | INFORMATIONAL |     3 |
 | FAILED        |     0 |
 
-The supported test set excludes group 9 cases requiring messages above the default 1 MiB message limit, and cases
-13.3 and 13.5 requiring a `server_max_window_bits` below 15, which the JDK's zlib does not support.
+The test set excludes group 9, the limit and performance cases with messages of up to 16 MiB, above the default
+1 MiB message limit, and the groups 13.3 and 13.5, which require a `server_max_window_bits` below 15 that the JDK's
+zlib does not support.
 A compressed message whose first fragment inflates to nothing, which RFC 7692 allows, is rejected with `1002` by
 Netty's decompressor.
 
@@ -70,7 +74,6 @@ Netty's decompressor.
 For JSON support, add the Jackson extension:
 
 ```xml
-
 <dependency>
     <groupId>pl.mbaracz</groupId>
     <artifactId>pongwire-jackson</artifactId>
@@ -92,6 +95,13 @@ var server = new WebSocketServer<ChatMessage, User>("/chat")
         UpgradeResult.accept(authenticate(request))
     );
 
+server.onOpen(session ->
+    server.subscribe(session, "chat").exceptionally(failure -> {
+        log.warn("Could not subscribe the session", failure);
+        return null;
+    })
+);
+
 server.onMessage((session, message) ->
     server.publish("chat", message).exceptionally(failure -> {
         log.warn("Could not publish the message", failure);
@@ -109,10 +119,13 @@ The stages returned by `publish`, `subscribe`, `unsubscribe` and `unsubscribeAll
 these broker operations are reported, so handle them. The unsubscribe the server runs itself when the last subscriber
 of a topic disconnects logs its failure at WARN. A published message is encoded when the broker delivers it, which may
 be after the stage completes, so do not change it until every delivery is done.
+A broker operation that does not complete within `brokerOperationTimeout` (30 seconds by default) fails its stage.
 
 `UpgradeRequest` gives access to the request path, query parameters, cookies, and headers.
 
 `UpgradeResult.accept(context)` accepts the upgrade and stores the context in the new session, while `UpgradeResult.reject()` ends the upgrade using the configured `UpgradeResponse`.
+A rejection has no body and closes the connection, so the server sets its `Connection`, `Content-Length` and
+`Transfer-Encoding` headers itself.
 
 The same context is available later through `session.getContext()`.
 
@@ -167,8 +180,9 @@ server.configure(config -> config.setCallbackExecutor(executor));
 ### Error handling
 
 Failures are reported to `onError` and to the observer, with the session or `null` before the session was opened.
-Protocol violations Netty's validators answer themselves, e.g. invalid UTF-8 with `1007`, a reserved bit or a message
-too large with `1002` or `1009`, only reach `onClose` with that status.
+Two protocol violations are not reported to `onError` and only reach `onClose` with their status: a fragmented
+message that grows past `maxMessageSize` (`1009`) and, with compression enabled, a reserved bit the extension does
+not use (`1002`).
 
 | Failure                                          | `onError` receives                        | Logged at |
 |--------------------------------------------------|-------------------------------------------|-----------|
@@ -223,7 +237,14 @@ transport took most of it, and Netty counts the encoded frame with its bookkeepi
 
 ### Limits
 
+A connection that has not completed the WebSocket handshake within `handshakeTimeout` (10 seconds by default) is
+closed. The timeout runs from the TCP accept and covers the TLS handshake.
+
 Upgrade request headers are limited to 8 KiB by default, and so are the request line and a request body. Frames and complete reassembled messages are limited to 1 MiB.
+
+Text messages are accepted by default and binary messages are not. A message of a type that is not accepted closes
+the session with `1003`. `setAllowBinaryFrames(true)` accepts binary messages, and `setRespondWithBinaryFrame(true)`
+makes the server send binary frames instead of text frames.
 
 Exceeding a WebSocket size limit closes the connection with code `1009`. `maxFrameSize` must not exceed
 `maxMessageSize`.
@@ -249,6 +270,15 @@ TLS adds its own buffers.
 after `stop()` returns, so shut the executor down gracefully (`shutdown()` and `awaitTermination()`) after `stop()`.
 If the server channel closes unexpectedly, `isRunning()` returns `false`, but `stop()` must still be called to release
 the event loops.
+
+### Known limitations
+
+- The server listens on all network interfaces.
+- `maxConnectionsPerAddress` counts the address of the TCP peer, so behind a proxy or a load balancer every client
+  counts as the proxy. The PROXY protocol is not supported.
+- A server has one path, and a request for any other path or without an upgrade is answered with `400`, so the port
+  cannot serve a health check.
+- `onUpgrade` runs on the event loop and has no asynchronous variant, so it should not block.
 
 ## Code quality
 
