@@ -26,7 +26,7 @@
         <netty.version>4.2.18.Final</netty.version>
         <bouncycastle.version>1.87</bouncycastle.version>
         <jmh.version>1.37</jmh.version>
-        <micrometer.version>1.17.0</micrometer.version>
+        <micrometer.version>1.17.2</micrometer.version>
         <spotless-maven-plugin.version>3.11.0</spotless-maven-plugin.version>
     </properties>
 
@@ -57,19 +57,19 @@
             <dependency>
                 <groupId>org.slf4j</groupId>
                 <artifactId>slf4j-api</artifactId>
-                <version>2.0.13</version>
+                <version>2.0.20</version>
             </dependency>
 
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
-                <version>2.22.3</version>
+                <version>2.23.0</version>
             </dependency>
 
             <dependency>
                 <groupId>com.fasterxml.jackson.datatype</groupId>
                 <artifactId>jackson-datatype-jsr310</artifactId>
-                <version>2.22.3</version>
+                <version>2.23.0</version>
             </dependency>
 
             <dependency>
