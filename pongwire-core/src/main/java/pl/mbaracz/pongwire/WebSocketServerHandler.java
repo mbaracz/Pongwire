@@ -669,7 +669,8 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         WebSocketSession<T, D> session = openedSession;
 
         if (session == null || closeHandled) {
-            LOGGER.warn("Received {} while session is null!", frame.getClass());
+            // At debug level, because a client can keep sending frames after its close frame
+            LOGGER.debug("Dropped {} received without an open session", frame.getClass().getSimpleName());
             return;
         }
 
