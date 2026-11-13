@@ -147,6 +147,8 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
             }
         });
 
+        pipeline.addLast(new FailedConnectionFilter());
+
         if (configuration.isCompressionEnabled()) {
             // Negotiates permessage-deflate during the handshake, then puts the compression encoder and decoder
             // in its place, so the handlers below receive decompressed frames

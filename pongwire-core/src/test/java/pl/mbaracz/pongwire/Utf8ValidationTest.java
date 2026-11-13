@@ -1,6 +1,9 @@
 package pl.mbaracz.pongwire;
 
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +33,34 @@ class Utf8ValidationTest {
             )
             .onMessage((_, message) -> received.add(message))
             .onClose((_, _, code) -> closeCodes.add(code));
+    }
+
+    @Test
+    void shouldFailConnectionOnceWhenSeveralTextFramesAreNotValidUtf8() {
+        List<Throwable> failures = new ArrayList<>();
+        server.onError((_, failure) -> failures.add(failure));
+        EmbeddedChannel channel = Util.connect(server);
+        List<CloseWebSocketFrame> closeFrames = new ArrayList<>();
+        channel.pipeline().addAfter("outboundCloseInfo", "closeFrames", new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+                if (message instanceof CloseWebSocketFrame closeFrame) {
+                    closeFrames.add(closeFrame);
+                }
+                context.write(message, promise);
+            }
+        });
+
+        // Both frames arrive in one read, before the close frame for the first one is flushed
+        Util.sendFromClient(
+            channel,
+            new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xFF})),
+            new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xFF}))
+        );
+
+        assertThat(closeFrames).as("Should send one close frame").hasSize(1);
+        assertThat(failures).as("Should report the failure once").hasSize(1);
+        assertThat(closeCodes).as("Close codes").containsExactly(WebSocketCloseStatus.INVALID_PAYLOAD_DATA.code());
     }
 
     @Test
