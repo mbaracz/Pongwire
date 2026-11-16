@@ -10,11 +10,14 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.*;
+import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.CorruptedWebSocketFrameException;
 import io.netty.handler.codec.http.websocketx.PingWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.PongWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocket13FrameDecoder;
 import io.netty.handler.codec.http.websocketx.WebSocket13FrameEncoder;
+import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -848,6 +851,27 @@ class HandshakeTest {
 
         assertThat(opened).as("A failed connection should open no session").isEmpty();
         assertThat(channel.isOpen()).as("Should close after the close timeout").isFalse();
+    }
+
+    @Test
+    void shouldAnswerUpgradeBeforeFailingConnectionForUnmaskedFrameSentInSameReadAsUpgradeRequest() {
+        List<Throwable> failures = new ArrayList<>();
+        server.onError((_, failure) -> failures.add(failure));
+        CompositeByteBuf read = Unpooled.compositeBuffer()
+            .addComponent(true, encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")))
+            .addComponent(true, encode(new WebSocket13FrameEncoder(false), new TextWebSocketFrame("unmasked")));
+
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+        channel.writeInbound(read);
+
+        // The frame is decoded before Netty has added its frame encoder
+        assertThat(readFramesAfterResponse(channel)).as("Frames after the 101 response").singleElement()
+            .isInstanceOf(CloseWebSocketFrame.class);
+        assertThat(failures).as("Should report the violation once").singleElement()
+            .isInstanceOfSatisfying(CorruptedWebSocketFrameException.class, violation ->
+                assertThat(violation.closeStatus()).as("Close status").isEqualTo(WebSocketCloseStatus.PROTOCOL_ERROR));
+        assertThat(opened).as("A failed connection should open no session").isEmpty();
+        assertThat(channel.isOpen()).as("Connection should be closed").isFalse();
     }
 
     @Test

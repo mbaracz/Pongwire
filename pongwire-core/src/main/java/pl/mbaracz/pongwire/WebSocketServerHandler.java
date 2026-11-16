@@ -107,6 +107,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     // Pending close of a connection that has not completed the WebSocket handshake
     private ScheduledFuture<?> handshakeTimeout;
 
+    // Whether Netty is installing its WebSocket handlers, and the first failure caught meanwhile.
+    // Netty decodes the frames a client sent with its request before it adds the frame encoder,
+    // so a violation in them can only be answered with a close frame once the handshake wrote the response.
+    private boolean installingHandshake;
+    private Throwable failureWhileInstalling;
+
     // Pending close of the connection after a heartbeat ping, cancelled only by a pong
     private ScheduledFuture<?> heartbeatTimeout;
 
@@ -384,6 +390,13 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // A decoder that failed can fail again when the closed connection cleans it up, like Netty's decompressor
         if (cause instanceof DecoderException && !context.channel().isActive()) {
             LOGGER.debug("Decoder failed in closed channel with id {}: {}", context.channel().id(), cause.toString());
+            return;
+        }
+
+        if (installingHandshake) {
+            if (failureWhileInstalling == null) {
+                failureWhileInstalling = cause;
+            }
             return;
         }
 
@@ -858,11 +871,18 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         ChannelFuture handshakeFuture;
 
         // Netty validates the request once more before writing the response, and throws on what it rejects
+        installingHandshake = true;
         try {
             handshakeFuture = handshaker.handshake(context.channel(), request);
         } catch (RuntimeException exception) {
             sendResponse(context, HttpResponseStatus.BAD_REQUEST);
             return;
+        } finally {
+            installingHandshake = false;
+        }
+
+        if (failureWhileInstalling != null) {
+            handleFailure(context, failureWhileInstalling);
         }
 
         handshakeFuture.addListener(it -> {
