@@ -113,6 +113,9 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     private boolean installingHandshake;
     private Throwable failureWhileInstalling;
 
+    // Whether a decoder failure was already reported
+    private boolean decoderFailed;
+
     // Pending close of the connection after a heartbeat ping, cancelled only by a pong
     private ScheduledFuture<?> heartbeatTimeout;
 
@@ -387,10 +390,14 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
     @Override
     public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-        // A decoder that failed can fail again when the closed connection cleans it up, like Netty's decompressor
-        if (cause instanceof DecoderException && !context.channel().isActive()) {
-            LOGGER.debug("Decoder failed in closed channel with id {}: {}", context.channel().id(), cause.toString());
-            return;
+        // A decoder that failed can fail again when the closed connection cleans it up, like Netty's decompressor.
+        // Its first failure is reported even after the close, which can come before the exception arrives here.
+        if (cause instanceof DecoderException) {
+            if (decoderFailed && !context.channel().isActive()) {
+                LOGGER.debug("Decoder failed in closed channel with id {}: {}", context.channel().id(), cause.toString());
+                return;
+            }
+            decoderFailed = true;
         }
 
         if (installingHandshake) {

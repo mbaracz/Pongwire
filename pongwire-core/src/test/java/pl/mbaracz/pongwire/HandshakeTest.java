@@ -896,6 +896,7 @@ class HandshakeTest {
         server
             .onOpen(_ -> events.add("open"))
             .onMessage((_, message) -> events.add(message))
+            .onError((_, failure) -> events.add("error " + failure.getClass().getSimpleName()))
             .onClose((_, _, code) -> events.add("close " + code));
         CompositeByteBuf read = Unpooled.compositeBuffer()
             .addComponent(true, encode(new HttpRequestEncoder(), Util.createHttpRequest("/chat")))
@@ -905,7 +906,7 @@ class HandshakeTest {
         channel.writeInbound(read);
         channel.releaseOutbound();
 
-        assertThat(events).as("Frames should be validated once the session is opened").containsExactly("open", "first", "close 1007");
+        assertThat(events).as("Frames should be validated once the session is opened").containsExactly("open", "first", "error CorruptedWebSocketFrameException", "close 1007");
     }
 
     @Test
