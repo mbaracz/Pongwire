@@ -1,13 +1,11 @@
 package pl.mbaracz.pongwire;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
-import io.netty.channel.ChannelPromise;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.compression.DecompressionException;
@@ -19,7 +17,6 @@ import io.netty.handler.flush.FlushConsolidationHandler;
 import io.netty.handler.ssl.SslHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import pl.mbaracz.pongwire.configuration.BackpressurePolicy;
 import pl.mbaracz.pongwire.configuration.WebSocketServerConfiguration;
 import pl.mbaracz.pongwire.handler.CloseHandler;
 import pl.mbaracz.pongwire.handler.ErrorHandler;
@@ -126,10 +123,10 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         this.errorHandler = webSocketServer.getErrorHandler();
         this.observer = webSocketServer.getObserver();
         this.timeouts = new SessionTimeouts(webSocketServer);
-        this.messageSender = sendOnEventLoop(
-            rejectMessagesWhileClosing(
-                rejectMessagesUnderBackpressure(
-                    observeSends(getMessageSender(webSocketServer.getConfiguration())),
+        this.messageSender = MessageSenders.sendOnEventLoop(
+            MessageSenders.rejectMessagesWhileClosing(
+                MessageSenders.rejectMessagesUnderBackpressure(
+                    observeSends(MessageSenders.getMessageSender(webSocketServer.getConfiguration())),
                     webSocketServer.getConfiguration().getBackpressurePolicy()
                 )
             )
@@ -137,20 +134,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
         Executor executor = webSocketServer.getConfiguration().getCallbackExecutor();
         this.callbackExecutor = executor == null ? null : new SerialExecutor(executor);
-    }
-
-    /**
-     * Determines the message sender based on the WebSocket server configuration.
-     *
-     * @param configuration the WebSocket server configuration.
-     * @return the message sender function, returning the future of the write.
-     */
-    private BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> getMessageSender(WebSocketServerConfiguration<T> configuration) {
-        // The payload is encoded once, so a broadcast can wrap the same array for every session
-        if (configuration.isRespondWithBinaryFrame()) {
-            return (payload, context) -> context.writeAndFlush(new BinaryWebSocketFrame(Unpooled.wrappedBuffer(payload.get())));
-        }
-        return (payload, context) -> context.writeAndFlush(new TextWebSocketFrame(Unpooled.wrappedBuffer(payload.get())));
     }
 
     /**
@@ -191,85 +174,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             });
 
             return write;
-        };
-    }
-
-    /**
-     * Runs the closing check and the write in one event-loop task, ordered with inbound Close handling.
-     */
-    private BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> sendOnEventLoop(
-        BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender
-    ) {
-        return (message, context) -> {
-            Channel channel = context.channel();
-            if (channel.eventLoop().inEventLoop()) {
-                return messageSender.apply(message, context);
-            }
-
-            ChannelPromise result = channel.newPromise();
-            try {
-                channel.eventLoop().execute(() -> {
-                    try {
-                        messageSender.apply(message, context).addListener(write -> {
-                            if (write.isSuccess()) {
-                                result.trySuccess();
-                            } else {
-                                result.tryFailure(write.cause());
-                            }
-                        });
-                    } catch (RuntimeException exception) {
-                        result.tryFailure(exception);
-                    }
-                });
-            } catch (RuntimeException exception) {
-                result.tryFailure(exception);
-            }
-            return result;
-        };
-    }
-
-    /**
-     * Fails messages sent after either peer started the closing handshake (RFC 6455, section 5.5.1).
-     *
-     * @param messageSender the message sender.
-     * @return the message sender rejecting messages while the session is closing.
-     */
-    private BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> rejectMessagesWhileClosing(
-        BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender
-    ) {
-        return (message, context) -> {
-            if (ClosingHandshake.isClosing(context.channel())) {
-                return context.channel().newFailedFuture(new IllegalStateException("WebSocket session is closing"));
-            }
-
-            return messageSender.apply(message, context);
-        };
-    }
-
-    /**
-     * Rejects new messages while an active connection is unwritable when configured to do so.
-     * Closed connections are left to the regular write path so callers receive the underlying channel failure.
-     *
-     * @param messageSender      the message sender.
-     * @param backpressurePolicy the configured backpressure policy.
-     * @return the sender applying the configured policy.
-     */
-    private BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> rejectMessagesUnderBackpressure(
-        BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender,
-        BackpressurePolicy backpressurePolicy
-    ) {
-        if (backpressurePolicy != BackpressurePolicy.REJECT_NEW) {
-            return messageSender;
-        }
-
-        return (message, context) -> {
-            Channel channel = context.channel();
-
-            if (channel.isActive() && !channel.isWritable()) {
-                return channel.newFailedFuture(new BackpressureException());
-            }
-
-            return messageSender.apply(message, context);
         };
     }
 
