@@ -19,20 +19,27 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLContextSpi;
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLServerSocketFactory;
 import javax.net.ssl.SSLSessionContext;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.Security;
@@ -42,6 +49,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +64,15 @@ class SslTest {
 
     private static final Duration CLIENT_TIMEOUT = Duration.ofSeconds(5);
     private static final long CALLBACK_TIMEOUT_SECONDS = 5;
+    private static final byte[] UPGRADE_REQUEST = """
+        GET / HTTP/1.1\r
+        Host: localhost\r
+        Upgrade: websocket\r
+        Connection: Upgrade\r
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r
+        Sec-WebSocket-Version: 13\r
+        \r
+        """.getBytes(StandardCharsets.US_ASCII);
 
     private static SelfSignedCertificate certificate;
     private static TlsConfiguration serverTlsConfiguration;
@@ -348,6 +365,81 @@ class SslTest {
     }
 
     @Test
+    void shouldAnswerUpgradeBeforeClosingWith1002WhenUnmaskedFrameIsSentInSameRecordAsUpgradeRequest() throws Exception {
+        List<String> events = new CopyOnWriteArrayList<>();
+        server = newServer(serverTlsConfiguration)
+            .onOpen(_ -> events.add("open"))
+            .onError((_, failure) -> events.add("error " + failure.getClass().getSimpleName()))
+            .onClose((_, _, code) -> events.add("close " + code))
+            .listen(0);
+
+        try (SSLSocket socket = connectSocket()) {
+            write(socket, UPGRADE_REQUEST, new byte[]{(byte) 0x81, 0x02, 'h', 'i'});
+
+            assertThat(readResponseStatusLine(socket)).as("Response").isEqualTo("HTTP/1.1 101 Switching Protocols");
+            assertThat(readCloseCode(socket)).as("Close code").isEqualTo(1002);
+            assertThat(isClosedByServer(socket)).as("Connection closed by the server").isTrue();
+        }
+
+        assertThat(events).as("Callbacks").containsExactly("error CorruptedWebSocketFrameException");
+    }
+
+    @Test
+    void shouldReportErrorBeforeCloseWhenInvalidUtf8IsSentInSameRecordAsUpgradeRequest() throws Exception {
+        List<String> events = new CopyOnWriteArrayList<>();
+        CountDownLatch closed = new CountDownLatch(1);
+        server = newServer(serverTlsConfiguration)
+            .onOpen(_ -> events.add("open"))
+            .onError((_, failure) -> events.add("error " + failure.getClass().getSimpleName()))
+            .onClose((_, _, code) -> {
+                events.add("close " + code);
+                closed.countDown();
+            })
+            .listen(0);
+
+        try (SSLSocket socket = connectSocket()) {
+            // A masked text frame with a zero masking key, whose payload is not UTF-8
+            write(socket, UPGRADE_REQUEST, new byte[]{(byte) 0x81, (byte) 0x81, 0, 0, 0, 0, (byte) 0xff});
+
+            assertThat(readResponseStatusLine(socket)).as("Response").isEqualTo("HTTP/1.1 101 Switching Protocols");
+            assertThat(readCloseCode(socket)).as("Close code").isEqualTo(1007);
+            assertThat(isClosedByServer(socket)).as("Connection closed by the server").isTrue();
+        }
+
+        assertThat(closed.await(CALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)).as("Server close callback").isTrue();
+        assertThat(events).as("Callbacks").containsExactly("open", "error CorruptedWebSocketFrameException", "close 1007");
+    }
+
+    @Test
+    void shouldCloseConnectionAfterCloseTimeoutWhenClientDoesNotAnswerCloseFrame() throws Exception {
+        List<String> events = new CopyOnWriteArrayList<>();
+        CountDownLatch closed = new CountDownLatch(1);
+        server = newServer(serverTlsConfiguration)
+            .configure(configurer -> configurer.setCloseTimeout(Duration.ofMillis(200)))
+            .onOpen(session -> session.close(1000, "bye"))
+            .onClose((_, _, code) -> {
+                events.add("close " + code);
+                closed.countDown();
+            })
+            .listen(0);
+
+        try (SSLSocket socket = connectSocket()) {
+            // The close timeout starts after the request, so it cannot have elapsed earlier
+            long start = System.nanoTime();
+            write(socket, UPGRADE_REQUEST);
+
+            assertThat(readResponseStatusLine(socket)).as("Response").isEqualTo("HTTP/1.1 101 Switching Protocols");
+            assertThat(readCloseCode(socket)).as("Close code").isEqualTo(1000);
+            assertThat(isClosedByServer(socket)).as("Connection closed by the server").isTrue();
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).as("Time until the connection is closed")
+                .isGreaterThanOrEqualTo(Duration.ofMillis(200));
+        }
+
+        assertThat(closed.await(CALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)).as("Server close callback").isTrue();
+        assertThat(events).as("Callbacks").containsExactly("close 1000");
+    }
+
+    @Test
     void shouldNotInstallSslHandlerWhenSslIsDisabled() {
         server = newServer(null);
 
@@ -389,6 +481,62 @@ class SslTest {
 
     private URI serverUri() {
         return URI.create("wss://localhost:" + server.getLocalAddress().getPort() + "/");
+    }
+
+    private SSLSocket connectSocket() throws IOException {
+        SSLSocket socket = (SSLSocket) trustedClientSslContext.getSocketFactory()
+            .createSocket("localhost", server.getLocalAddress().getPort());
+        socket.setSoTimeout((int) CLIENT_TIMEOUT.toMillis());
+        socket.startHandshake();
+        return socket;
+    }
+
+    /**
+     * Writes the parts with one call, so they leave in one TLS record and reach the server in one read.
+     */
+    private static void write(SSLSocket socket, byte[]... parts) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (byte[] part : parts) {
+            bytes.writeBytes(part);
+        }
+        socket.getOutputStream().write(bytes.toByteArray());
+        socket.getOutputStream().flush();
+    }
+
+    /**
+     * Reads the response up to the end of its headers and returns the status line.
+     */
+    private static String readResponseStatusLine(SSLSocket socket) throws IOException {
+        StringBuilder response = new StringBuilder();
+        while (response.indexOf("\r\n\r\n") < 0) {
+            int next = socket.getInputStream().read();
+            if (next < 0) {
+                break;
+            }
+            response.append((char) next);
+        }
+        return response.substring(0, Math.max(response.indexOf("\r\n"), 0));
+    }
+
+    /**
+     * Reads one frame, which must be a Close frame, and returns its status code.
+     */
+    private static int readCloseCode(SSLSocket socket) throws IOException {
+        DataInputStream input = new DataInputStream(socket.getInputStream());
+        assertThat(input.readUnsignedByte()).as("Final Close frame").isEqualTo(0x88);
+        byte[] payload = input.readNBytes(input.readUnsignedByte());
+        return (payload[0] & 0xff) << 8 | payload[1] & 0xff;
+    }
+
+    private static boolean isClosedByServer(SSLSocket socket) throws IOException {
+        try {
+            return socket.getInputStream().read() < 0;
+        } catch (SocketTimeoutException exception) {
+            return false;
+        } catch (SSLException | EOFException exception) {
+            // Closed without a TLS close alert
+            return true;
+        }
     }
 
     private static SSLContext createClientSslContext(SelfSignedCertificate trustedCertificate) throws Exception {
