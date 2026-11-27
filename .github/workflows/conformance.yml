@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   autobahn:
     name: Autobahn
@@ -66,6 +69,11 @@ jobs:
               report = json.load(f)
 
           failed = []
+
+          # A run that tested nothing must not pass
+          if not report or not all(report.values()):
+              print("The Autobahn report has no cases.")
+              sys.exit(1)
 
           for agent, cases in report.items():
               results = Counter()
