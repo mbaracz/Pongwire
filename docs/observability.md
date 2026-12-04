@@ -35,7 +35,7 @@ A server has one observer.
 <dependency>
     <groupId>pl.mbaracz</groupId>
     <artifactId>pongwire-micrometer</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.9.0</version>
 </dependency>
 ```
 

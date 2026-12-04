@@ -2,19 +2,18 @@
 
 Small WebSocket server for Java, powered by Netty.
 
-Pongwire is pre-1.0 and its API can still change.
+Pongwire is pre-1.0 and its API can still change, see the [changelog](CHANGELOG.md).
 
 ## Quick Start
 
-Pongwire is not published to Maven Central yet.
-Build it with `mvn install`, which needs JDK 25 or later, and add the core dependency to your project.
-The libraries themselves run on Java 21 or later.
+Add the core dependency to your project.
+Pongwire runs on Java 21 or later.
 
 ```xml
 <dependency>
     <groupId>pl.mbaracz</groupId>
     <artifactId>pongwire-core</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.9.0</version>
 </dependency>
 ```
 

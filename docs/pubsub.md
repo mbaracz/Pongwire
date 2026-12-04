@@ -6,7 +6,7 @@ For JSON support, add the Jackson extension:
 <dependency>
     <groupId>pl.mbaracz</groupId>
     <artifactId>pongwire-jackson</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.9.0</version>
 </dependency>
 ```
 
