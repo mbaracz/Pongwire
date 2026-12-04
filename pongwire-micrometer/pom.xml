@@ -10,6 +10,8 @@
         <version>1.0-SNAPSHOT</version>
     </parent>
 
+    <name>Pongwire Micrometer</name>
+    <description>Micrometer metrics for a Pongwire server.</description>
     <artifactId>pongwire-micrometer</artifactId>
 
     <properties>

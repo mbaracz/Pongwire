@@ -16,6 +16,7 @@
         <maven.compiler.release>25</maven.compiler.release>
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.install.skip>true</maven.install.skip>
+        <skipPublishing>true</skipPublishing>
     </properties>
 
     <dependencies>
