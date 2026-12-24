@@ -842,21 +842,17 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     }
 
     /**
-     * Adds the handlers that work from the start of the handshake behind the HTTP encoder, which the tests add
-     * as part of a codec: the one recording close frames and the one holding the frames sent before the response.
+     * Adds the handlers that work from the start of the handshake behind the HTTP encoder.
+     * One records the close frames, the other holds the frames sent before the response.
      * Netty adds its frame encoder before the HTTP encoder, so the frames written pass the first one before they
      * are encoded.
      */
     private static void addHandshakeHandlers(ChannelPipeline pipeline, Duration closeTimeout) {
-        ChannelHandlerContext httpEncoder = pipeline.context(HttpResponseEncoder.class);
+        // A request Netty refused leaves the handlers behind for the next request of the connection
+        if (pipeline.get(OUTBOUND_CLOSE_INFO) == null) {
+            String httpEncoderName = pipeline.context(HttpResponseEncoder.class).name();
 
-        if (httpEncoder == null) {
-            httpEncoder = pipeline.context(HttpServerCodec.class);
-        }
-
-        // Without an HTTP encoder Netty fails the handshake. The handlers are added once per connection.
-        if (httpEncoder != null && pipeline.get(OUTBOUND_CLOSE_INFO) == null) {
-            pipeline.addAfter(httpEncoder.name(), OUTBOUND_CLOSE_INFO, new OutboundCloseInfoHandler(closeTimeout));
+            pipeline.addAfter(httpEncoderName, OUTBOUND_CLOSE_INFO, new OutboundCloseInfoHandler(closeTimeout));
             pipeline.addAfter(OUTBOUND_CLOSE_INFO, "framesBeforeOpen", new FramesBeforeOpen());
         }
     }

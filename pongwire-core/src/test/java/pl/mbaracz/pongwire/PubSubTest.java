@@ -1,6 +1,5 @@
 package pl.mbaracz.pongwire;
 
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -26,7 +25,7 @@ class PubSubTest {
                 .setMessageDecoder(PlainTextMessageDecoder.INSTANCE)
                 .setMessageEncoder(PlainTextMessageEncoder.INSTANCE)
             )
-            .listen(8085);
+            .listen(0);
     }
 
     @AfterEach
@@ -37,8 +36,7 @@ class PubSubTest {
     @Test
     void shouldReceiveMessageWhenUserIsSubscribedAndMessageIsPublished() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Get session from channel id
         WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
@@ -56,7 +54,7 @@ class PubSubTest {
         channel.runPendingTasks();
 
         // Read outgoing frame
-        TextWebSocketFrame textWebSocketFrame = channel.readOutbound();
+        TextWebSocketFrame textWebSocketFrame = (TextWebSocketFrame) Util.readFromServer(channel);
         String outputMessage = textWebSocketFrame.text();
 
         // Assert messages are equal
@@ -67,8 +65,7 @@ class PubSubTest {
     @Test
     void shouldNotReceiveMessageWhenUserIsNotSubscribedAndMessageIsPublished() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Get session from channel id
         WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
@@ -89,8 +86,7 @@ class PubSubTest {
     @Test
     void shouldNotReceiveMessageWhenUserUnsubscribedTopic() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Get session from channel id
         WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
@@ -108,7 +104,7 @@ class PubSubTest {
         channel.runPendingTasks();
 
         // Assert outgoing frame is null
-        TextWebSocketFrame textWebSocketFrame = channel.readOutbound();
+        TextWebSocketFrame textWebSocketFrame = (TextWebSocketFrame) Util.readFromServer(channel);
         assertThat(textWebSocketFrame).as("Outgoing frame should not be null").isNotNull();
         textWebSocketFrame.release();
 
@@ -124,8 +120,7 @@ class PubSubTest {
     @Test
     void shouldRemoveTopicWhenAllUsersUnsubscribedIt() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Get session from channel id
         WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
@@ -150,8 +145,7 @@ class PubSubTest {
     @Test
     void shouldUnsubscribeUserWhenItDisconnects() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Get session from channel id
         WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
@@ -167,7 +161,7 @@ class PubSubTest {
         assertThat(server.isSubscribed(session, topic)).isTrue();
 
         // Close connection
-        channel.writeInbound(new CloseWebSocketFrame());
+        Util.sendFromClient(channel, new CloseWebSocketFrame());
 
         // Assert session was unsubscribed and the empty topic was removed
         assertThat(server.isSubscribed(session, topic)).as("Session should be unsubscribed").isFalse();
@@ -176,11 +170,9 @@ class PubSubTest {
 
     @Test
     void shouldRemoveOnlyEmptyTopicsWhenUserDisconnects() {
-        // Construct channels and perform handshakes, EmbeddedChannel instances share the same id by default
-        EmbeddedChannel firstChannel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerHandler<>(server));
-        EmbeddedChannel secondChannel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerHandler<>(server));
-        Util.completeHandshake(firstChannel, "/");
-        Util.completeHandshake(secondChannel, "/");
+        // Construct channels and perform handshakes
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
 
         // Get sessions from channel ids
         WebSocketSession<String, Object> firstSession = server.getSessionByChannelId(firstChannel.id());
@@ -194,7 +186,7 @@ class PubSubTest {
         server.subscribe(firstSession, ownTopic);
 
         // Close first connection
-        firstChannel.writeInbound(new CloseWebSocketFrame());
+        Util.sendFromClient(firstChannel, new CloseWebSocketFrame());
 
         // Assert first session left all topics, its own topic was removed and the shared one was kept
         assertThat(server.isSubscribed(firstSession, sharedTopic)).as("First session should be unsubscribed").isFalse();
@@ -224,12 +216,8 @@ class PubSubTest {
 
     @Test
     void shouldDeliverTopicMessageToSubscribersOnEveryEventLoop() {
-        EmbeddedChannel firstChannel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
-        EmbeddedChannel secondChannel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
-        Util.performHandshake(firstChannel, "/");
-        Util.performHandshake(secondChannel, "/");
-        firstChannel.releaseOutbound();
-        secondChannel.releaseOutbound();
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
         server.subscribe(server.getSessionByChannelId(firstChannel.id()), "topic");
         server.subscribe(server.getSessionByChannelId(secondChannel.id()), "topic");
 

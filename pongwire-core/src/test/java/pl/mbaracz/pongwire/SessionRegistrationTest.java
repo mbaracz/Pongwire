@@ -5,12 +5,14 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.*;
+import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import pl.mbaracz.pongwire.handler.UpgradeResult;
 import pl.mbaracz.pongwire.message.impl.plain.PlainTextMessageDecoder;
 import pl.mbaracz.pongwire.message.impl.plain.PlainTextMessageEncoder;
 
+import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,7 +33,7 @@ class SessionRegistrationTest {
     @Test
     void shouldNotRegisterSessionBeforeHandshakeWhenConnectionIsOpened() {
         // Open connection without sending upgrade request
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
         // Assert no session was registered
         assertThat(server.getSessionByChannelId(channel.id())).as("Session should not be registered").isNull();
@@ -43,13 +45,16 @@ class SessionRegistrationTest {
      * because rejected connections are closed (and unregistered) right after the response.
      */
     private EmbeddedChannel createChannel(AtomicBoolean registeredOnResponse) {
-        return Util.newEmbeddedChannel(new ChannelOutboundHandlerAdapter() {
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
             @Override
             public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
                 registeredOnResponse.set(server.getSessionByChannelId(context.channel().id()) != null);
                 context.write(message, promise);
             }
-        }, new WebSocketServerHandler<>(server));
+        });
+        return channel;
     }
 
     @Test
@@ -61,11 +66,10 @@ class SessionRegistrationTest {
         channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/"));
 
         // Assert request was rejected and no session was registered
-        FullHttpResponse response = channel.readOutbound();
+        HttpResponse response = Util.readResponseFromServer(channel);
         assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
         assertThat(registeredOnResponse.get()).as("Session should not be registered while request is rejected").isFalse();
         assertThat(server.getSessionByChannelId(channel.id())).as("Session should not be registered").isNull();
-        response.release();
     }
 
     @Test
@@ -78,17 +82,24 @@ class SessionRegistrationTest {
         Util.performHandshake(channel, "/");
 
         // Assert upgrade was rejected and no session was registered
-        FullHttpResponse response = channel.readOutbound();
+        HttpResponse response = Util.readResponseFromServer(channel);
         assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
         assertThat(registeredOnResponse.get()).as("Session should not be registered while upgrade is rejected").isFalse();
         assertThat(server.getSessionByChannelId(channel.id())).as("Session should not be registered").isNull();
-        response.release();
     }
 
     @Test
     void shouldCloseWithoutRegisteringSessionWhenHandshakeCannotComplete() {
-        // Without an HTTP codec in the pipeline the handshake fails
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+        // The handshake fails when its response cannot be written
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+                ReferenceCountUtil.release(message);
+                promise.setFailure(new IOException("connection lost"));
+            }
+        });
         Util.performHandshake(channel, "/");
 
         // Assert no session was registered
@@ -103,8 +114,7 @@ class SessionRegistrationTest {
         server.onOpen(session -> registeredOnOpen.set(server.getConnectedSessions().contains(session)));
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Assert session was registered before open handler was called
         assertThat(server.getSessionByChannelId(channel.id())).as("Session should be registered").isNotNull();

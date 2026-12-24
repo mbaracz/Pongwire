@@ -4,7 +4,6 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
@@ -104,10 +103,10 @@ class WebSocketServerTest {
 
     @Test
     void shouldThrowExceptionWhenServerIsAlreadyRunning() {
-        server.listen(8080);
+        server.listen(0);
 
         assertThat(server.isRunning()).as("Server should be running").isTrue();
-        assertThatThrownBy(() -> server.listen(8080)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> server.listen(0)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
 
         server.stop();
         assertThat(server.isRunning()).as("Server should not be running after stop").isFalse();
@@ -149,14 +148,14 @@ class WebSocketServerTest {
     void shouldThrowExceptionWhenEncoderIsNotProvided() {
         server.configure(configurer -> configurer.setMessageEncoder(null));
 
-        assertThatThrownBy(() -> server.listen(8080)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> server.listen(0)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void shouldThrowExceptionWhenDecoderIsNotProvided() {
         server.configure(configurer -> configurer.setMessageDecoder(null));
 
-        assertThatThrownBy(() -> server.listen(8080)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> server.listen(0)).as("Should throw exception").isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -244,13 +243,12 @@ class WebSocketServerTest {
         server.listen(findFreePort());
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         server.stop();
 
         // Assert client received a going away close frame and the connection was closed
-        CloseWebSocketFrame frame = channel.readOutbound();
+        CloseWebSocketFrame frame = (CloseWebSocketFrame) Util.readFromServer(channel);
         assertThat(frame).as("Close frame should be sent").isNotNull();
         assertThat(frame.statusCode()).as("Should send going away status").isEqualTo(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE.code());
         assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
@@ -636,8 +634,8 @@ class WebSocketServerTest {
             .onClose((_, _, _) -> server.broadcast("bye"))
             .onError((_, exception) -> errors.add(exception))
             .listen(0);
-        EmbeddedChannel first = connectWithUniqueId();
-        EmbeddedChannel second = connectWithUniqueId();
+        EmbeddedChannel first = Util.connect(server);
+        EmbeddedChannel second = Util.connect(server);
 
         assertThatCode(server::stop).as("Stop should not fail").doesNotThrowAnyException();
         assertThat(errors).as("Broadcast from onClose should not fail").isEmpty();
@@ -652,10 +650,10 @@ class WebSocketServerTest {
             .onOpen(opened::add)
             .onClose((_, _, _) -> whileStopping.getAndSet(() -> {}).run())
             .listen(0);
-        connectWithUniqueId();
+        Util.connect(server);
 
         // A handshake whose 101 response is still being written when stop() starts
-        EmbeddedChannel late = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
+        EmbeddedChannel late = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
         List<Object> lateOutbound = new ArrayList<>();
         late.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
             @Override
@@ -666,7 +664,7 @@ class WebSocketServerTest {
             }
         });
         Util.performHandshake(late, "/");
-        EmbeddedChannel rejected = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
+        EmbeddedChannel rejected = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
         whileStopping.set(() -> {
             whileStopping.set(null);
@@ -688,7 +686,7 @@ class WebSocketServerTest {
         server.onOpen(opened::add).listen(0);
 
         // A handshake whose 101 response is still being written when the server stops
-        EmbeddedChannel late = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
+        EmbeddedChannel late = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
         AtomicBoolean holdFlush = new AtomicBoolean(true);
         late.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
             @Override
@@ -707,12 +705,5 @@ class WebSocketServerTest {
         assertThat(opened).as("No session should open on a stopped server").isEmpty();
         assertThat(server.getConnectedSessions()).as("Connected sessions").isEmpty();
         assertThat(late.isOpen()).as("Late connection should be closed").isFalse();
-    }
-
-    private EmbeddedChannel connectWithUniqueId() {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
-        Util.performHandshake(channel, "/");
-        channel.releaseOutbound();
-        return channel;
     }
 }

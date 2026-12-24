@@ -3,14 +3,12 @@ package pl.mbaracz.pongwire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandler;
-import io.netty.channel.ChannelId;
+import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.websocketx.WebSocket13FrameDecoder;
 import io.netty.handler.codec.http.websocketx.WebSocket13FrameEncoder;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
-import io.netty.handler.codec.http.websocketx.WebSocketFrameDecoder;
-import io.netty.handler.codec.http.websocketx.WebSocketFrameEncoder;
 
 import java.util.ArrayList;
 import java.util.Base64;
@@ -22,14 +20,12 @@ class Util {
 
     private static final Queue<EmbeddedChannel> EMBEDDED_CHANNELS = new ConcurrentLinkedQueue<>();
 
+    /**
+     * Creates a channel with an id of its own, because the server keeps its sessions by channel id
+     * and embedded channels share one by default.
+     */
     static EmbeddedChannel newEmbeddedChannel(ChannelHandler... handlers) {
-        EmbeddedChannel channel = new EmbeddedChannel(handlers);
-        EMBEDDED_CHANNELS.add(channel);
-        return channel;
-    }
-
-    static EmbeddedChannel newEmbeddedChannel(ChannelId id, ChannelHandler... handlers) {
-        EmbeddedChannel channel = new EmbeddedChannel(id, handlers);
+        EmbeddedChannel channel = new EmbeddedChannel(DefaultChannelId.newInstance(), handlers);
         EMBEDDED_CHANNELS.add(channel);
         return channel;
     }
@@ -52,18 +48,6 @@ class Util {
     static void performHandshake(EmbeddedChannel channel, String path) {
         FullHttpRequest request = createHttpRequest(path);
         channel.writeInbound(request);
-    }
-
-    static void completeHandshake(EmbeddedChannel channel, String path) {
-        channel.pipeline().addFirst(new HttpServerCodec());
-        performHandshake(channel, path);
-
-        // Discard the 101 Switching Protocols response
-        channel.releaseOutbound();
-
-        // Exchange WebSocket frames as objects instead of encoded bytes
-        channel.pipeline().remove(WebSocketFrameEncoder.class);
-        channel.pipeline().remove(WebSocketFrameDecoder.class);
     }
 
     /**
@@ -100,19 +84,30 @@ class Util {
         }
     }
 
-    /**
-     * Decodes the frames written by the server and returns the first one.
-     */
     static WebSocketFrame readFromServer(EmbeddedChannel channel) {
-        EmbeddedChannel client = new EmbeddedChannel(new WebSocket13FrameDecoder(false, true, 65536));
+        return decodeNext(channel, new WebSocket13FrameDecoder(false, true, 65536));
+    }
+
+    static HttpResponse readResponseFromServer(EmbeddedChannel channel) {
+        return decodeNext(channel, new HttpResponseDecoder());
+    }
+
+    /**
+     * Decodes the next message written by the server, or returns null if there is none.
+     * What the server wrote after it stays in the channel.
+     */
+    private static <T> T decodeNext(EmbeddedChannel channel, ChannelHandler decoder) {
+        EmbeddedChannel client = new EmbeddedChannel(decoder);
+
         try {
+            T message;
             ByteBuf buffer;
 
-            while ((buffer = channel.readOutbound()) != null) {
+            while ((message = client.readInbound()) == null && (buffer = channel.readOutbound()) != null) {
                 client.writeInbound(buffer);
             }
 
-            return client.readInbound();
+            return message;
         } finally {
             client.finishAndReleaseAll();
         }

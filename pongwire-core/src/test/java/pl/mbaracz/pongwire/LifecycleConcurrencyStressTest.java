@@ -2,7 +2,6 @@ package pl.mbaracz.pongwire;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -95,7 +94,7 @@ class LifecycleConcurrencyStressTest {
             server.listen(0);
 
             List<Future<Connection>> openingTasks = submitTogether(workers, CHANNELS, _ -> {
-                EmbeddedChannel channel = connect(server);
+                EmbeddedChannel channel = Util.connect(server);
                 WebSocketSession<String, Object> session = server.getSessionByChannelId(channel.id());
                 return new Connection(channel, session);
             });
@@ -257,16 +256,6 @@ class LifecycleConcurrencyStressTest {
 
         start.countDown();
         return futures;
-    }
-
-    private static EmbeddedChannel connect(WebSocketServer<String, Object> server) {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(
-            DefaultChannelId.newInstance(),
-            new WebSocketServerChannelInitializer<>(server)
-        );
-        Util.performHandshake(channel, "/");
-        channel.releaseOutbound();
-        return channel;
     }
 
     private static <T> List<T> await(List<? extends Future<T>> futures) throws Exception {

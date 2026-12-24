@@ -33,9 +33,7 @@ class ConnectionTest {
     class PathTests {
         @Test
         void shouldUpgradeConnectionWhenPathIsValid() {
-            WebSocketServerHandler<String, Object> handler = new WebSocketServerHandler<>(server);
-            EmbeddedChannel channel = Util.newEmbeddedChannel(handler);
-            channel.pipeline().addFirst(new HttpServerCodec());
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -55,7 +53,7 @@ class ConnectionTest {
 
         @Test
         void shouldCloseConnectionWhenPathIsInvalid() {
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/foo";
@@ -65,13 +63,12 @@ class ConnectionTest {
             channel.writeInbound(request);
 
             // Read response
-            FullHttpResponse response = channel.readOutbound();
+            HttpResponse response = Util.readResponseFromServer(channel);
 
             // Assert expected behaviour
             assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
             assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
             assertThat(channel.isActive()).as("Channel should not be active").isFalse();
-            response.release();
         }
     }
 
@@ -91,9 +88,7 @@ class ConnectionTest {
 
         @Test
         void shouldOpenConnectionWhenCustomPathIsValid() {
-            WebSocketServerHandler<String, Object> handler = new WebSocketServerHandler<>(customPathServer);
-            EmbeddedChannel channel = Util.newEmbeddedChannel(handler);
-            channel.pipeline().addFirst(new HttpServerCodec());
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(customPathServer));
 
             // Construct http request
             String path = "/foo";
@@ -109,7 +104,7 @@ class ConnectionTest {
 
         @Test
         void shouldCloseConnectionWhenCustomPathIsInvalid() {
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(customPathServer));
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(customPathServer));
 
             // Construct http request
             String path = "/";
@@ -119,13 +114,12 @@ class ConnectionTest {
             channel.writeInbound(request);
 
             // Read response
-            FullHttpResponse response = channel.readOutbound();
+            HttpResponse response = Util.readResponseFromServer(channel);
 
             // Assert expected behaviour
             assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
             assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
             assertThat(channel.isActive()).as("Channel should not be active").isFalse();
-            response.release();
         }
     }
 
@@ -135,8 +129,7 @@ class ConnectionTest {
         void shouldOpenConnectionWhenOriginIsValidViaPattern() {
             server.configure(configurer -> configurer.setAllowedOriginPattern(Pattern.compile("^(http|https)://example\\.com$")));
 
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-            channel.pipeline().addFirst(new HttpServerCodec());
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -157,7 +150,7 @@ class ConnectionTest {
         void shouldForbidConnectionWhenOriginIsInvalidViaPattern() {
             server.configure(configurer -> configurer.setAllowedOriginPattern(Pattern.compile("^(http|https)://example\\.com$")));
 
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -170,19 +163,17 @@ class ConnectionTest {
             channel.writeInbound(request);
 
             // Assert expected behavior
-            FullHttpResponse response = channel.readOutbound();
+            HttpResponse response = Util.readResponseFromServer(channel);
             assertThat(response.status()).as("Should receive forbidden response").isEqualTo(HttpResponseStatus.FORBIDDEN);
             assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
             assertThat(channel.isActive()).as("Channel should not be active").isFalse();
-            response.release();
         }
 
         @Test
         void shouldOpenConnectionWhenOriginIsValid() {
             server.configure(configurer -> configurer.setAllowedOrigins("http://example.com"));
 
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-            channel.pipeline().addFirst(new HttpServerCodec());
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -203,7 +194,7 @@ class ConnectionTest {
         void shouldForbidConnectionWhenOriginIsInvalid() {
             server.configure(configurer -> configurer.setAllowedOrigins("http://example.com"));
 
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -216,18 +207,17 @@ class ConnectionTest {
             channel.writeInbound(request);
 
             // Assert expected behavior
-            FullHttpResponse response = channel.readOutbound();
+            HttpResponse response = Util.readResponseFromServer(channel);
             assertThat(response.status()).as("Should receive forbidden response").isEqualTo(HttpResponseStatus.FORBIDDEN);
             assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
             assertThat(channel.isActive()).as("Channel should not be active").isFalse();
-            response.release();
         }
 
         @Test
         void shouldForbidConnectionWhenOriginIsNotProvided() {
             server.configure(configurer -> configurer.setAllowedOrigins("http://example.com"));
 
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
             // Construct http request
             String path = "/";
@@ -237,32 +227,24 @@ class ConnectionTest {
             channel.writeInbound(request);
 
             // Assert expected behavior
-            FullHttpResponse response = channel.readOutbound();
+            HttpResponse response = Util.readResponseFromServer(channel);
             assertThat(response.status()).as("Should receive forbidden response").isEqualTo(HttpResponseStatus.FORBIDDEN);
             assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
             assertThat(channel.isActive()).as("Channel should not be active").isFalse();
-            response.release();
         }
 
         /**
          * Sends an upgrade request with the given Origin header, or none, and returns the response status.
          */
         private HttpResponseStatus upgradeWithOrigin(String origin) {
-            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-            channel.pipeline().addFirst(new HttpServerCodec());
+            EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
             FullHttpRequest request = Util.createHttpRequest("/");
             if (origin != null) {
                 request.headers().add(HttpHeaderNames.ORIGIN, origin);
             }
             channel.writeInbound(request);
 
-            EmbeddedChannel client = Util.newEmbeddedChannel(new HttpResponseDecoder());
-            ByteBuf buffer;
-            while ((buffer = channel.readOutbound()) != null) {
-                client.writeInbound(buffer);
-            }
-            HttpResponse response = client.readInbound();
-            return response.status();
+            return Util.readResponseFromServer(channel).status();
         }
 
         @ParameterizedTest

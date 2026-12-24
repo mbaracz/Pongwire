@@ -1,7 +1,5 @@
 package pl.mbaracz.pongwire;
 
-import io.netty.channel.embedded.EmbeddedChannel;
-import io.netty.handler.codec.http.HttpServerCodec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import pl.mbaracz.pongwire.message.impl.plain.PlainTextMessageDecoder;
@@ -31,9 +29,7 @@ class OpenHandlerTest {
 
         server.onOpen((session) -> latch.countDown());
 
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        channel.pipeline().addFirst(new HttpServerCodec());
-        Util.performHandshake(channel, "/");
+        Util.connect(server);
 
         assertThat(latch.await(5, TimeUnit.SECONDS)).as("Open handler was not called").isTrue();
     }

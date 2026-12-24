@@ -113,20 +113,19 @@ class PingPongTest {
 
     @Test
     void shouldRespondWithPongWhenClientSendsPing() {
-        server.listen(8083);
+        server.listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct ping frame and send it, the pong is flushed when the read completes
         String messageToSend = "heartbeat";
         ByteBuf byteBuf = Unpooled.wrappedBuffer(messageToSend.getBytes(StandardCharsets.UTF_8));
         PingWebSocketFrame pingFrame = new PingWebSocketFrame(byteBuf);
-        channel.writeInbound(pingFrame);
+        Util.sendFromClient(channel, pingFrame);
 
         // Read pong frame
-        PongWebSocketFrame pongFrame = channel.readOutbound();
+        PongWebSocketFrame pongFrame = (PongWebSocketFrame) Util.readFromServer(channel);
         String outputMessage = pongFrame.content().toString(StandardCharsets.UTF_8);
 
         // Assert we received pong frame with the same content
@@ -138,15 +137,14 @@ class PingPongTest {
     void shouldIgnorePongWhenClientSendsIt() {
         server
             .configure(configurer -> configurer.setCloseOnException(true))
-            .listen(8084);
+            .listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct pong frame and send
         ByteBuf byteBuf = Unpooled.wrappedBuffer("heartbeat".getBytes(StandardCharsets.UTF_8));
-        channel.writeInbound(new PongWebSocketFrame(byteBuf));
+        Util.sendFromClient(channel, new PongWebSocketFrame(byteBuf));
 
         // Assert pong is accepted without a response and without closing the connection
         assertThat(channel.<Object>readOutbound()).as("Outbound should be null").isNull();

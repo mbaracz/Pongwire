@@ -70,15 +70,14 @@ class CloseHandlerTest {
         });
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct close frame and send
         CloseWebSocketFrame closeWebSocketFrame = new CloseWebSocketFrame(status, reasonText);
-        channel.writeInbound(closeWebSocketFrame);
+        Util.sendFromClient(channel, closeWebSocketFrame);
 
         // Read outgoing close frame
-        CloseWebSocketFrame outgoingFrame = channel.readOutbound();
+        CloseWebSocketFrame outgoingFrame = (CloseWebSocketFrame) Util.readFromServer(channel);
 
         // Assert expected behaviour
         assertThat(outgoingFrame).as("Outbound frame should not be null").isNotNull();
@@ -129,11 +128,10 @@ class CloseHandlerTest {
     @Test
     void shouldCallCloseHandlerOnceWhenCloseFrameIsSent() {
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Send close frame, the server answers it and closes the connection
-        channel.writeInbound(new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "foo"));
+        Util.sendFromClient(channel, new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "foo"));
 
         // Assert the close frame was reported once, not again when the connection became inactive
         assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
@@ -150,8 +148,7 @@ class CloseHandlerTest {
         });
 
         // Construct channel, perform handshake and subscribe to a topic
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
         server.subscribe(server.getSessionByChannelId(channel.id()), "topic");
 
         // Drop the connection without a close frame
@@ -179,7 +176,7 @@ class CloseHandlerTest {
     @Test
     void shouldNotCallCloseHandlerWhenConnectionClosesBeforeHandshake() {
         // Open and close a connection without a handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
         channel.close();
 
         // Assert no session was reported as closed
@@ -203,8 +200,7 @@ class CloseHandlerTest {
         server.listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Stop the server, which closes the session with a going away close frame
         server.stop();

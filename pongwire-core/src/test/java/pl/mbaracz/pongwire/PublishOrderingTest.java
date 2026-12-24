@@ -1,6 +1,5 @@
 package pl.mbaracz.pongwire;
 
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.junit.jupiter.api.AfterEach;
@@ -55,17 +54,10 @@ class PublishOrderingTest {
         }
     }
 
-    private EmbeddedChannel connect() {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
-        Util.performHandshake(channel, "/");
-        channel.releaseOutbound();
-        return channel;
-    }
-
     @Test
     void shouldNotDeliverMessagePublishedBeforeSubscribingWhenDeliveryOfTopicIsQueued() throws Exception {
-        EmbeddedChannel slowSubscriber = connect();
-        EmbeddedChannel lateSubscriber = connect();
+        EmbeddedChannel slowSubscriber = Util.connect(server);
+        EmbeddedChannel lateSubscriber = Util.connect(server);
         server.subscribe(server.getSessionByChannelId(slowSubscriber.id()), SLOW_TOPIC);
 
         Thread publisher = Thread.ofPlatform().start(() -> server.publish(SLOW_TOPIC, "slow"));
@@ -88,8 +80,8 @@ class PublishOrderingTest {
 
     @Test
     void shouldCountConnectedSessions() {
-        EmbeddedChannel first = connect();
-        connect();
+        EmbeddedChannel first = Util.connect(server);
+        Util.connect(server);
 
         assertThat(server.getSessionCount()).as("Sessions after connecting").isEqualTo(2);
 
