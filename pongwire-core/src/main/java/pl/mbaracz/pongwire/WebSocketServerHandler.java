@@ -66,7 +66,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     private final WebSocketServer<T, D> webSocketServer;
     private final ErrorHandler<T, D> errorHandler;
     private final WebSocketServerObserver<T, D> observer;
-    private WebSocketServerHandshaker handshaker;
 
     // Runs the application callbacks of this connection one at a time and in order,
     // null to run them on the event loop
@@ -228,15 +227,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         releaseDeferredPong();
 
         if (openedSession != null) {
-            // Use the status the server closed the connection with, otherwise no close frame
-            // was exchanged and the closure is abnormal (RFC 6455, section 7.1.5)
-            CloseInfo closeInfo = context.channel().attr(CloseInfo.KEY).get();
-
-            if (closeInfo == null) {
-                closeInfo = CloseInfo.of(WebSocketCloseStatus.ABNORMAL_CLOSURE);
-            }
-
-            handleSessionClosed(context, openedSession, closeInfo);
+            handleSessionClosed(context, openedSession);
         }
     }
 
@@ -249,7 +240,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
         // Before the application callback, which could fill the write buffer again and keep the Pong waiting.
         // The field is cleared first, because the write can change the writability and call this method again.
-        if (deferredPongPayload != null && !ClosingHandshake.answersPings(context.channel())) {
+        if (deferredPongPayload != null && !ConnectionClosing.answersPings(context.channel())) {
             releaseDeferredPong();
         } else if (deferredPongPayload != null && context.channel().isWritable()) {
             ByteBuf payload = deferredPongPayload;
@@ -355,19 +346,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // Other decoding failures of an open session, e.g. of the compression decoder, leave its state broken too.
         // An application callback or encoder throwing such an exception is still a server failure.
         if (clientFailure && (cause instanceof CorruptedWebSocketFrameException || cause instanceof DecoderException && openedSession != null)) {
-            // A close frame sent before, e.g. 1007 by the UTF-8 validator, closes the connection once it is written
-            if (!ClosingHandshake.isClosing(context.channel())) {
-                WebSocketCloseStatus status = protocolViolationStatus(cause);
-                String reason = cause instanceof CorruptedWebSocketFrameException && cause.getMessage() != null
-                    ? cause.getMessage()
-                    : status.reasonText();
-                context.writeAndFlush(new CloseWebSocketFrame(status, reason))
-                    .addListener(ChannelFutureListener.CLOSE);
-            } else if (ClosingHandshake.fail(context.channel())) {
-                // The connection was closing gracefully. Its close frame is already sent and the frames of a failed
-                // connection are not read anymore, so nothing is left to wait for.
-                context.close();
-            }
+            WebSocketCloseStatus status = protocolViolationStatus(cause);
+            String reason = cause instanceof CorruptedWebSocketFrameException && cause.getMessage() != null
+                ? cause.getMessage()
+                : status.reasonText();
+
+            ConnectionClosing.fail(context, status, reason);
             return;
         }
 
@@ -378,7 +362,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // An open session is closed with a close frame, so the client does not see an abnormal closure
         if (closeStatus != null && openedSession != null && !closeHandled) {
             CloseWebSocketFrame frame = new CloseWebSocketFrame(closeStatus);
-            ClosingHandshake.start(context.channel(), frame, webSocketServer.getConfiguration().getCloseTimeout());
+            ConnectionClosing.start(context.channel(), frame, webSocketServer.getConfiguration().getCloseTimeout());
         } else {
             context.close();
         }
@@ -485,38 +469,29 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             return;
         }
 
-        if (!ClosingHandshake.markClientStarted(context.channel())) {
-            // The server already sent Close, or this client's Close was handled before.
-            // The session is reported as closed with the status of the first Close.
-            context.close();
-            return;
+        // A session the server closes is reported as closed once the connection is closed
+        if (ConnectionClosing.answer(context, closeFrame, webSocketServer.getConfiguration().getCloseTimeout())) {
+            handleSessionClosed(context, session);
         }
-
-        // Read the status before echoing the frame, because writing it consumes its content.
-        // A close frame without a status code is reported as 1005 (RFC 6455, section 7.1.5).
-        int code = closeFrame.statusCode() == -1 ? WebSocketCloseStatus.EMPTY.code() : closeFrame.statusCode();
-        String reason = closeFrame.reasonText();
-
-        // The echo is written behind everything already buffered, so a client that stopped reading never receives it
-        handshaker.close(context.channel(), closeFrame.retain());
-        ClosingHandshake.closeAfter(context.channel(), webSocketServer.getConfiguration().getCloseTimeout());
-        handleSessionClosed(context, session, new CloseInfo(code, reason));
     }
 
     /**
      * Removes the session from the server and its topics, then notifies the close handler.
      * Runs at most once per connection.
      *
-     * @param context   the channel handler context.
-     * @param session   the WebSocket session that was closed.
-     * @param closeInfo the close status reported to the close handler.
+     * @param context the channel handler context.
+     * @param session the WebSocket session that was closed.
      */
-    private void handleSessionClosed(ChannelHandlerContext context, WebSocketSession<T, D> session, CloseInfo closeInfo) {
+    private void handleSessionClosed(ChannelHandlerContext context, WebSocketSession<T, D> session) {
         if (closeHandled) {
             return;
         }
 
         closeHandled = true;
+
+        // Read before the session leaves its topics, because a topic broker may close the session then
+        CloseInfo closeInfo = ConnectionClosing.closeInfo(context.channel());
+
         webSocketServer.removeSession(context.channel().id());
         notifyObserver(observer -> observer.sessionClosed(session, closeInfo.code(), closeInfo.reason()));
 
@@ -615,7 +590,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
      */
     private void handleDataFrame(ChannelHandlerContext context, WebSocketFrame frame, WebSocketSession<T, D> session) {
         // The session is closing, so messages the client sent before it got the close frame are discarded
-        if (ClosingHandshake.isClosing(context.channel())) {
+        if (ConnectionClosing.isClosing(context.channel())) {
             return;
         }
 
@@ -685,7 +660,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             decoderConfig
         );
 
-        handshaker = wsFactory.newHandshaker(request);
+        WebSocketServerHandshaker handshaker = wsFactory.newHandshaker(request);
 
         // Only RFC 6455 is supported.
         // Netty would also accept the drafts 7 and 8, and Hixie handshakes without a version.
@@ -787,7 +762,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             // The upgrade handler may run past the deadline, and cancelling the overdue timeout would keep the connection
             if (it.isSuccess() && handshakeTimeout != null && handshakeTimeout.getDelay(TimeUnit.NANOSECONDS) <= 0) {
                 context.close();
-            } else if (it.isSuccess() && ClosingHandshake.isClosing(context.channel())) {
+            } else if (it.isSuccess() && ConnectionClosing.isClosing(context.channel())) {
                 // A frame sent before the response was written failed the connection, so no session is opened.
                 // The connection closes once the close frame is written, or after the close timeout.
             } else if (it.isSuccess()) {
@@ -814,8 +789,10 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
                 // The handshake completed after stop() took its snapshot of the sessions to close, or the server stopped
                 if (!webSocketServer.addSession(session)) {
-                    context.writeAndFlush(new CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE))
-                        .addListener(ChannelFutureListener.CLOSE);
+                    ConnectionClosing.sendAndClose(
+                        context,
+                        new CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE)
+                    );
                     return;
                 }
                 openedSession = session;
@@ -895,7 +872,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         // A failed connection sends nothing more, and its validator's close frame may still wait for the flush
         // at the end of the read that also carried this Ping. A graceful close keeps answering until the client's
         // close frame arrives (RFC 6455, section 5.5.2).
-        if (!ClosingHandshake.answersPings(context.channel())) {
+        if (!ConnectionClosing.answersPings(context.channel())) {
             return;
         }
 
@@ -1047,13 +1024,13 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         notifyErrorHandler(exception);
         notifyObserver(observer -> observer.exception(openedSession, exception));
 
-        if (closeHandled || ClosingHandshake.isClosing(context.channel())) {
+        if (closeHandled || ConnectionClosing.isClosing(context.channel())) {
             return;
         }
 
         if (openedSession != null) {
             CloseWebSocketFrame frame = new CloseWebSocketFrame(WebSocketCloseStatus.TRY_AGAIN_LATER);
-            ClosingHandshake.start(context.channel(), frame, webSocketServer.getConfiguration().getCloseTimeout());
+            ConnectionClosing.start(context.channel(), frame, webSocketServer.getConfiguration().getCloseTimeout());
         } else {
             context.close();
         }

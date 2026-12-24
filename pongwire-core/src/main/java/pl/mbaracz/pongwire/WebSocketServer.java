@@ -1087,7 +1087,7 @@ public class WebSocketServer<T, D> {
             Channel channel = session.getChannelContext().channel();
             CloseWebSocketFrame closeFrame = new CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE);
 
-            closeFutures.add(ClosingHandshake.start(channel, closeFrame, closeTimeout));
+            closeFutures.add(ConnectionClosing.start(channel, closeFrame, closeTimeout));
         }
 
         // Elapsed time is compared instead of a deadline, which could overflow for a very long close timeout

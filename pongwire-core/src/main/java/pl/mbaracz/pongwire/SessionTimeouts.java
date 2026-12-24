@@ -161,7 +161,7 @@ final class SessionTimeouts {
         // Behind a full write buffer the Pong could not come back in time, and the ping would only add to the buffer.
         // While the server stopped reading for its pending callbacks, the Pong would not be read either,
         // and after a close frame was sent the closing handshake has its own timeout.
-        if (!channel.isWritable() || !channel.config().isAutoRead() || ClosingHandshake.isClosing(channel)) {
+        if (!channel.isWritable() || !channel.config().isAutoRead() || ConnectionClosing.isClosing(channel)) {
             return;
         }
 
@@ -205,16 +205,15 @@ final class SessionTimeouts {
      */
     private static void closeOnHeartbeatTimeout(Channel channel) {
         // A closed connection keeps the status it was closed with, and a closing one waits for its closing handshake
-        if (!channel.isActive() || ClosingHandshake.isClosing(channel)) {
+        if (!channel.isActive() || ConnectionClosing.isClosing(channel)) {
             return;
         }
 
-        CloseInfo closeInfo = new CloseInfo(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE.code(), "Heartbeat timeout");
-
         // The client may not read anymore, so close without waiting for the close frame to be written
-        channel.attr(CloseInfo.KEY).setIfAbsent(closeInfo);
-        channel.writeAndFlush(new CloseWebSocketFrame(closeInfo.code(), closeInfo.reason()));
-        ClosingHandshake.forceClose(channel);
+        ConnectionClosing.sendAndForceClose(
+            channel,
+            new CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE.code(), "Heartbeat timeout")
+        );
     }
 
     private void scheduleIdleTimeout(Channel channel, long delayNanos) {
@@ -249,7 +248,7 @@ final class SessionTimeouts {
         }
 
         Duration closeTimeout = webSocketServer.getConfiguration().getCloseTimeout();
-        ClosingHandshake.start(
+        ConnectionClosing.start(
             channel,
             new CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE.code(), "Idle timeout"),
             closeTimeout
@@ -303,9 +302,9 @@ final class SessionTimeouts {
             return;
         }
 
-        CloseInfo closeInfo = new CloseInfo(WebSocketCloseStatus.ABNORMAL_CLOSURE.code(), "Unwritable timeout");
-
-        channel.attr(CloseInfo.KEY).setIfAbsent(closeInfo);
-        ClosingHandshake.forceClose(channel);
+        ConnectionClosing.forceClose(
+            channel,
+            new CloseInfo(WebSocketCloseStatus.ABNORMAL_CLOSURE.code(), "Unwritable timeout")
+        );
     }
 }

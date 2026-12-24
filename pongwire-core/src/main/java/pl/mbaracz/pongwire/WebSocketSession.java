@@ -201,7 +201,7 @@ public class WebSocketSession<T, D> {
         }
 
         CloseWebSocketFrame closeFrame = new CloseWebSocketFrame(code, reason);
-        ClosingHandshake.start(channelContext.channel(), closeFrame, closeTimeout);
+        ConnectionClosing.start(channelContext.channel(), closeFrame, closeTimeout);
 
         return closed.copy();
     }

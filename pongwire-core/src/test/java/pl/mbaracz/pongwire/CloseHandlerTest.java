@@ -169,7 +169,7 @@ class CloseHandlerTest {
         Util.sendFromClient(channel, new CloseWebSocketFrame());
 
         // Assert 1005 is reported instead of -1
-        assertThat(channel.attr(CloseInfo.KEY).get()).isEqualTo(new CloseInfo(1005, ""));
+        assertThat(ConnectionClosing.closeInfo(channel)).isEqualTo(new CloseInfo(1005, ""));
         assertThat(closes).as("Close handler should report no status received").isEqualTo(List.of(new Close(1005, "")));
     }
 

@@ -250,7 +250,7 @@ class SendMessageAsyncTest {
             CompletableFuture<Void> serverClose = session.close(1001, "server").toCompletableFuture();
 
             assertThat(send).as("Off-event-loop send waits for its queued task").isNotDone();
-            assertThat(ClosingHandshake.isClosing(channel))
+            assertThat(ConnectionClosing.isClosing(channel))
                 .as("Queued server Close has not changed the state yet").isFalse();
 
             releaseEventLoop.countDown();
