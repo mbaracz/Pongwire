@@ -194,17 +194,16 @@ class SessionCloseTest {
         });
 
         AtomicReference<ChannelPromise> closeWrite = new AtomicReference<>();
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
         channel.pipeline().addLast(holdCloseWrite(closeWrite));
 
-        channel.writeInbound(new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "bye"));
+        Util.sendFromClient(channel, new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "bye"));
 
         assertThat(channel.isOpen()).as("Close reply is still pending").isTrue();
         assertThatThrownBy(() -> send.get().join())
             .cause().isInstanceOf(IllegalStateException.class)
             .hasMessage("WebSocket session is closing");
-        CloseWebSocketFrame reply = (CloseWebSocketFrame) channel.readOutbound();
+        CloseWebSocketFrame reply = (CloseWebSocketFrame) Util.readFromServer(channel);
         assertThat(reply.statusCode()).isEqualTo(1000);
         reply.release();
         assertThat((Object) channel.readOutbound()).as("No data frame follows Close").isNull();
@@ -217,14 +216,13 @@ class SessionCloseTest {
         server.onClose((session, _, _) -> session.close(1000, "again"));
 
         AtomicReference<ChannelPromise> closeWrite = new AtomicReference<>();
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
         channel.pipeline().addLast(holdCloseWrite(closeWrite));
 
-        channel.writeInbound(new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "bye"));
+        Util.sendFromClient(channel, new CloseWebSocketFrame(WebSocketCloseStatus.NORMAL_CLOSURE, "bye"));
 
         assertThat(channel.isOpen()).as("Close reply is still pending").isTrue();
-        CloseWebSocketFrame reply = (CloseWebSocketFrame) channel.readOutbound();
+        CloseWebSocketFrame reply = (CloseWebSocketFrame) Util.readFromServer(channel);
         assertThat(reply.statusCode()).isEqualTo(1000);
         reply.release();
         assertThat((Object) channel.readOutbound()).as("Only one Close reply is sent").isNull();

@@ -67,7 +67,6 @@ class RegistrySnapshotTest {
         Collection<WebSocketSession<String, Object>> sessions = server.getConnectedSessions();
 
         // Disconnect the first session and connect a second one after the sessions were returned.
-        // Embedded channels share one channel id, so both sessions must not be connected at the same time.
         firstChannel.close();
         Util.connect(server);
 

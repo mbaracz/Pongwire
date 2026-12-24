@@ -1,6 +1,5 @@
 package pl.mbaracz.pongwire;
 
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,8 +74,8 @@ class TopicBrokerTest {
 
     @Test
     void shouldSubscribeBrokerForFirstLocalSessionAndUnsubscribeAfterLast() {
-        EmbeddedChannel firstChannel = connect(DefaultChannelId.newInstance());
-        EmbeddedChannel secondChannel = connect(DefaultChannelId.newInstance());
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
         WebSocketSession<String, Object> firstSession = server.getSessionByChannelId(firstChannel.id());
         WebSocketSession<String, Object> secondSession = server.getSessionByChannelId(secondChannel.id());
 
@@ -135,8 +134,8 @@ class TopicBrokerTest {
 
     @Test
     void shouldShareFailedSubscribeAndAllowRetry() {
-        EmbeddedChannel firstChannel = connect(DefaultChannelId.newInstance());
-        EmbeddedChannel secondChannel = connect(DefaultChannelId.newInstance());
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
         WebSocketSession<String, Object> firstSession = server.getSessionByChannelId(firstChannel.id());
         WebSocketSession<String, Object> secondSession = server.getSessionByChannelId(secondChannel.id());
         CompletableFuture<Void> brokerAttempt = new CompletableFuture<>();
@@ -211,8 +210,8 @@ class TopicBrokerTest {
 
     @Test
     void shouldReuseSubscriptionWhenPendingUnsubscribeFails() {
-        EmbeddedChannel firstChannel = connect(DefaultChannelId.newInstance());
-        EmbeddedChannel secondChannel = connect(DefaultChannelId.newInstance());
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
         WebSocketSession<String, Object> firstSession = server.getSessionByChannelId(firstChannel.id());
         WebSocketSession<String, Object> secondSession = server.getSessionByChannelId(secondChannel.id());
         server.subscribe(firstSession, "topic").toCompletableFuture().join();
@@ -233,8 +232,8 @@ class TopicBrokerTest {
 
     @Test
     void shouldResubscribeWhenPendingUnsubscribeSucceeds() {
-        EmbeddedChannel firstChannel = connect(DefaultChannelId.newInstance());
-        EmbeddedChannel secondChannel = connect(DefaultChannelId.newInstance());
+        EmbeddedChannel firstChannel = Util.connect(server);
+        EmbeddedChannel secondChannel = Util.connect(server);
         WebSocketSession<String, Object> firstSession = server.getSessionByChannelId(firstChannel.id());
         WebSocketSession<String, Object> secondSession = server.getSessionByChannelId(secondChannel.id());
         server.subscribe(firstSession, "topic").toCompletableFuture().join();
@@ -250,13 +249,6 @@ class TopicBrokerTest {
         assertThat(broker.calls)
             .containsExactly("subscribe topic", "unsubscribe topic", "subscribe topic");
         assertThat(server.isSubscribed(secondSession, "topic")).isTrue();
-    }
-
-    private EmbeddedChannel connect(DefaultChannelId id) {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(id, new WebSocketServerChannelInitializer<>(server));
-        Util.performHandshake(channel, "/");
-        channel.releaseOutbound();
-        return channel;
     }
 
     @Test

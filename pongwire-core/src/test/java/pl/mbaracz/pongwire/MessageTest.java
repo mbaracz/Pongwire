@@ -50,13 +50,12 @@ class MessageTest {
         });
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct text frame and send
         String messageToSend = "hello";
         TextWebSocketFrame textFrame = new TextWebSocketFrame(messageToSend);
-        channel.writeInbound(textFrame);
+        Util.sendFromClient(channel, textFrame);
 
         // Await to execute message handler by server
         assertThat(latch.await(1, TimeUnit.SECONDS)).as("Did not receive expected message from server").isTrue();
@@ -64,17 +63,16 @@ class MessageTest {
 
     @Test
     void shouldSendTextFrameWhenMessageIsSentFromServer() {
-        server.listen(8082);
+        server.listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Send message to all connected clients
         server.broadcast("hello");
 
         // Read outgoing frame
-        TextWebSocketFrame outbound = channel.readOutbound();
+        TextWebSocketFrame outbound = (TextWebSocketFrame) Util.readFromServer(channel);
 
         // Assert received frame content is equal to sent
         assertThat(outbound.text()).isEqualTo("hello");
@@ -86,24 +84,23 @@ class MessageTest {
         server
             .configure(configurer -> configurer.setCloseOnException(true))
             .onMessage(WebSocketSession::sendMessage)
-            .listen(8086);
+            .listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct binary frame and send
         ByteBuf byteBuf = Unpooled.wrappedBuffer("hello".getBytes(StandardCharsets.UTF_8));
         BinaryWebSocketFrame frame = new BinaryWebSocketFrame(byteBuf);
-        channel.writeInbound(frame);
+        Util.sendFromClient(channel, frame);
 
         // Assert connection was closed with an invalid message type close frame
-        CloseWebSocketFrame closeFrame = assertThat(channel.<Object>readOutbound()).asInstanceOf(type(CloseWebSocketFrame.class)).actual();
+        CloseWebSocketFrame closeFrame = assertThat(Util.readFromServer(channel)).asInstanceOf(type(CloseWebSocketFrame.class)).actual();
         assertThat(closeFrame.statusCode()).as("Should send invalid message type status").isEqualTo(WebSocketCloseStatus.INVALID_MESSAGE_TYPE.code());
         closeFrame.release();
 
         // Client answers the close frame, which completes the closing handshake
-        channel.writeInbound(new CloseWebSocketFrame(WebSocketCloseStatus.INVALID_MESSAGE_TYPE));
+        Util.sendFromClient(channel, new CloseWebSocketFrame(WebSocketCloseStatus.INVALID_MESSAGE_TYPE));
 
         assertThat(channel.isOpen()).as("Channel should be closed").isFalse();
     }
@@ -116,20 +113,19 @@ class MessageTest {
                 .setRespondWithBinaryFrame(true)
             )
             .onMessage(WebSocketSession::sendMessage)
-            .listen(8080);
+            .listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct binary frame and send
         String message = "hello";
         ByteBuf byteBuf = Unpooled.wrappedBuffer(message.getBytes(StandardCharsets.UTF_8));
         BinaryWebSocketFrame frame = new BinaryWebSocketFrame(byteBuf);
-        channel.writeInbound(frame);
+        Util.sendFromClient(channel, frame);
 
         // Read outgoing message
-        BinaryWebSocketFrame binaryWebSocketFrame = channel.readOutbound();
+        BinaryWebSocketFrame binaryWebSocketFrame = (BinaryWebSocketFrame) Util.readFromServer(channel);
         String outputMessage = binaryWebSocketFrame.content().toString(StandardCharsets.UTF_8);
 
         // Assert outgoing message is equal to sent
@@ -145,19 +141,18 @@ class MessageTest {
                 .setRespondWithBinaryFrame(true)
             )
             .onMessage(WebSocketSession::sendMessage)
-            .listen(8081);
+            .listen(0);
 
         // Construct channel and perform handshake
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
-        Util.completeHandshake(channel, "/");
+        EmbeddedChannel channel = Util.connect(server);
 
         // Construct text frame and send
         String message = "hello";
         TextWebSocketFrame textFrame = new TextWebSocketFrame(message);
-        channel.writeInbound(textFrame);
+        Util.sendFromClient(channel, textFrame);
 
         // Read outgoing message
-        BinaryWebSocketFrame binaryWebSocketFrame = channel.readOutbound();
+        BinaryWebSocketFrame binaryWebSocketFrame = (BinaryWebSocketFrame) Util.readFromServer(channel);
         String outputMessage = binaryWebSocketFrame.content().toString(StandardCharsets.UTF_8);
 
         // Assert outgoing message is equal to sent

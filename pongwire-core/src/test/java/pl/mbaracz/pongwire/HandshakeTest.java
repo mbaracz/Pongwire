@@ -55,21 +55,8 @@ class HandshakeTest {
             .onOpen(opened::add);
     }
 
-    /**
-     * Sends the request through an HTTP codec and decodes the response the way a client does.
-     */
     private HttpResponse sendRequest(FullHttpRequest request) {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new HttpServerCodec(), new WebSocketServerHandler<>(server));
-        channel.writeInbound(request);
-
-        EmbeddedChannel client = Util.newEmbeddedChannel(new HttpResponseDecoder());
-        ByteBuf buffer;
-
-        while ((buffer = channel.readOutbound()) != null) {
-            client.writeInbound(buffer);
-        }
-
-        return client.readInbound();
+        return sendRequestThroughPipeline(request).response();
     }
 
     /**
@@ -91,12 +78,7 @@ class HandshakeTest {
             }
         }
 
-        EmbeddedChannel responseDecoder = Util.newEmbeddedChannel(new HttpResponseDecoder());
-        while ((buffer = channel.readOutbound()) != null) {
-            responseDecoder.writeInbound(buffer);
-        }
-
-        return new PipelineResult(responseDecoder.readInbound(), channel.isOpen());
+        return new PipelineResult(Util.readResponseFromServer(channel), channel.isOpen());
     }
 
     private FullHttpRequest createRequestWithHeader(int size) {
@@ -1024,7 +1006,7 @@ class HandshakeTest {
 
     @Test
     void shouldIgnoreFrameWhenHandshakeHasNotCompleted() {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerHandler<>(server));
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
 
         channel.writeInbound(new TextWebSocketFrame("hello"));
 

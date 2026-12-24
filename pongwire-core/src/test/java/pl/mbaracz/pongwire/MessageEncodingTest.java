@@ -1,6 +1,5 @@
 package pl.mbaracz.pongwire;
 
-import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.junit.jupiter.api.AfterEach;
@@ -49,13 +48,6 @@ class MessageEncodingTest {
         server.stop();
     }
 
-    private EmbeddedChannel connect() {
-        EmbeddedChannel channel = Util.newEmbeddedChannel(DefaultChannelId.newInstance(), new WebSocketServerChannelInitializer<>(server));
-        Util.performHandshake(channel, "/");
-        channel.releaseOutbound();
-        return channel;
-    }
-
     private static void assertReceived(EmbeddedChannel channel, String text) {
         TextWebSocketFrame frame = assertThat(Util.readFromServer(channel)).asInstanceOf(type(TextWebSocketFrame.class)).actual();
         assertThat(frame.text()).as("Received text").isEqualTo(text);
@@ -64,8 +56,8 @@ class MessageEncodingTest {
 
     @Test
     void shouldEncodeBroadcastOnceForEverySession() {
-        EmbeddedChannel first = connect();
-        EmbeddedChannel second = connect();
+        EmbeddedChannel first = Util.connect(server);
+        EmbeddedChannel second = Util.connect(server);
 
         server.broadcast("zażółć");
 
@@ -76,8 +68,8 @@ class MessageEncodingTest {
 
     @Test
     void shouldEncodeTopicMessageOnceForEverySubscriber() {
-        EmbeddedChannel first = connect();
-        EmbeddedChannel second = connect();
+        EmbeddedChannel first = Util.connect(server);
+        EmbeddedChannel second = Util.connect(server);
         server.subscribe(server.getSessionByChannelId(first.id()), "topic");
         server.subscribe(server.getSessionByChannelId(second.id()), "topic");
 
@@ -92,8 +84,8 @@ class MessageEncodingTest {
 
     @Test
     void shouldReportBroadcastEncodingFailureToCallerOnce() {
-        connect();
-        connect();
+        Util.connect(server);
+        Util.connect(server);
 
         assertThatThrownBy(() -> server.broadcast("failing")).hasMessage("encoder failed");
         assertThat(errors).as("Sessions should not report the failure").isEmpty();
@@ -101,7 +93,7 @@ class MessageEncodingTest {
 
     @Test
     void shouldFailPublishWhenTopicMessageCannotBeEncoded() {
-        EmbeddedChannel channel = connect();
+        EmbeddedChannel channel = Util.connect(server);
         server.subscribe(server.getSessionByChannelId(channel.id()), "topic");
 
         CompletableFuture<Void> publish = server.publish("topic", "failing").toCompletableFuture();
@@ -112,7 +104,7 @@ class MessageEncodingTest {
 
     @Test
     void shouldFailSendWhenEncoderReturnsInvalidUtf8ForTextFrame() {
-        EmbeddedChannel channel = connect();
+        EmbeddedChannel channel = Util.connect(server);
 
         CompletableFuture<Void> send = server.getSessionByChannelId(channel.id()).sendMessageAsync("invalid").toCompletableFuture();
 
@@ -121,7 +113,7 @@ class MessageEncodingTest {
 
     @Test
     void shouldFailSendWhenEncoderReturnsNull() {
-        EmbeddedChannel channel = connect();
+        EmbeddedChannel channel = Util.connect(server);
 
         CompletableFuture<Void> send = server.getSessionByChannelId(channel.id()).sendMessageAsync("missing").toCompletableFuture();
 
@@ -130,7 +122,7 @@ class MessageEncodingTest {
 
     @Test
     void shouldRejectNullMessagesRightAway() {
-        WebSocketSession<String, Object> session = server.getSessionByChannelId(connect().id());
+        WebSocketSession<String, Object> session = server.getSessionByChannelId(Util.connect(server).id());
 
         assertThatThrownBy(() -> session.sendMessage(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> session.sendMessageAsync(null)).isInstanceOf(NullPointerException.class);
