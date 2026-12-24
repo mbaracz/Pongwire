@@ -286,6 +286,52 @@ class HandshakeTest {
         assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
     }
 
+    @Test
+    void shouldRespondWithBadRequestWhenHostHeaderIsRepeatedAndRequestTargetIsAbsolute() {
+        // The host of an absolute target replaces the Host header, so the server has to check the header first
+        FullHttpRequest request = Util.createHttpRequest("http://localhost:8081/chat");
+
+        request.headers().add(HttpHeaderNames.HOST, "other.example");
+
+        HttpResponse response = sendRequest(request);
+
+        assertThat(response.status()).as("Should receive bad request response").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void shouldRespondToFaultCheckedFirstWhenRequestHasSeveral() {
+        server.configure(configurer -> configurer.setAllowedOrigins("https://chat.example").setSubprotocols("superchat"));
+
+        FullHttpRequest request = Util.createHttpRequest("/other");
+
+        request.headers()
+            .set(HttpHeaderNames.ORIGIN, "https://evil.example")
+            .set(HttpHeaderNames.SEC_WEBSOCKET_VERSION, List.of("8", "13"))
+            .set(HttpHeaderNames.SEC_WEBSOCKET_KEY, "abc")
+            .set(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, "other");
+
+        // Every step repairs the fault the server responded to in the step before
+        assertThat(sendRequest(request.copy()).status()).as("Wrong path").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+
+        request.setUri("/chat");
+        assertThat(sendRequest(request.copy()).status()).as("Forbidden origin").isEqualTo(HttpResponseStatus.FORBIDDEN);
+
+        request.headers().set(HttpHeaderNames.ORIGIN, "https://chat.example");
+        assertThat(sendRequest(request.copy()).status()).as("Repeated version").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_VERSION, "8");
+        assertThat(sendRequest(request.copy()).status()).as("Unsupported version").isEqualTo(HttpResponseStatus.UPGRADE_REQUIRED);
+
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_VERSION, "13");
+        assertThat(sendRequest(request.copy()).status()).as("Invalid key").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_KEY, Util.getDefaultHeaders().get(HttpHeaderNames.SEC_WEBSOCKET_KEY));
+        assertThat(sendRequest(request.copy()).status()).as("Unsupported subprotocol").isEqualTo(HttpResponseStatus.BAD_REQUEST);
+
+        request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, "superchat");
+        assertThat(sendRequest(request.copy()).status()).as("No fault").isEqualTo(HttpResponseStatus.SWITCHING_PROTOCOLS);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"[::1]:8081", "127.0.0.1", "chat.example.com:", "[::ffff:192.0.2.1]", "chat_server:8081", "ex%41mple.com"})
     void shouldUpgradeConnectionWhenHostHeaderIsAddressOrHasNoPort(String host) {

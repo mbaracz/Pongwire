@@ -3,7 +3,6 @@ package pl.mbaracz.pongwire;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -47,7 +46,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import java.util.zip.DataFormatException;
 
 /**
@@ -388,71 +386,6 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     }
 
     /**
-     * Constructs the WebSocket location URL based on the request.
-     *
-     * @param request the HTTP request.
-     * @return the WebSocket location URL.
-     */
-    private String getWebSocketLocation(FullHttpRequest request) {
-        String location = request.headers().get(HttpHeaderNames.HOST) + webSocketServer.getPath();
-
-        String prefix = webSocketServer.getConfiguration().getTlsConfiguration() != null
-            ? "wss"
-            : "ws";
-
-        return prefix + "://" + location;
-    }
-
-    /**
-     * Determines if the HTTP request should be upgraded to WebSocket.
-     *
-     * @param request the HTTP request.
-     * @return true if the request should be upgraded, false otherwise.
-     */
-    private boolean shouldUpgrade(FullHttpRequest request) {
-        if (request.method() != HttpMethod.GET) return false;
-        if (request.decoderResult().isFailure()) return false;
-
-        // The opening handshake needs HTTP/1.1 or later and a Host header (RFC 6455, section 4.1),
-        // exactly one and with the syntax of a host and an optional port (RFC 9112, section 3.2)
-        if (request.protocolVersion().compareTo(HttpVersion.HTTP_1_1) < 0) return false;
-        List<String> hosts = request.headers().getAll(HttpHeaderNames.HOST);
-        if (hosts.size() != 1 || !RequestTarget.isValidHost(hosts.getFirst())) return false;
-
-        // Both headers are comma separated token lists compared case-insensitively (RFC 6455, section 4.2.1)
-        HttpHeaders headers = request.headers();
-        if (!headers.containsValue(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true)) return false;
-        if (!headers.containsValue(HttpHeaderNames.CONNECTION, HttpHeaderValues.UPGRADE, true)) return false;
-
-        return webSocketServer.getPath().equals(RequestTarget.getPath(request));
-    }
-
-    /**
-     * Checks if the origin of the request allows WebSocket upgrade.
-     *
-     * @param request the HTTP request.
-     * @return true if the origin is allowed, false otherwise.
-     */
-    private boolean isUpgradeFromAllowedOrigin(FullHttpRequest request) {
-        WebSocketServerConfiguration<T> configuration = webSocketServer.getConfiguration();
-        List<String> allowedOrigins = configuration.getAllowedOrigins();
-        Pattern allowedOriginPattern = configuration.getAllowedOriginPattern();
-
-        if (allowedOrigins == null && allowedOriginPattern == null) {
-            return true;
-        }
-
-        String origin = request.headers().get(HttpHeaderNames.ORIGIN);
-
-        if (origin == null) {
-            return configuration.isAllowMissingOrigin();
-        }
-
-        return allowedOrigins != null && allowedOrigins.contains(origin)
-            || allowedOriginPattern != null && allowedOriginPattern.matcher(origin).matches();
-    }
-
-    /**
      * Handles close frames received over WebSocket.
      *
      * @param context    the channel handler context.
@@ -616,29 +549,18 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
      * @param request the HTTP request.
      */
     private void handleHttpRequest(ChannelHandlerContext context, FullHttpRequest request) {
-        // stop() closes only the sessions opened before it, so a stopping server opens no new ones
-        if (webSocketServer.isStopping()) {
-            sendResponse(context, HttpResponseStatus.SERVICE_UNAVAILABLE);
-            return;
-        }
-
-        if (!shouldUpgrade(request)) {
-            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
-            return;
-        }
-
-        if (!isUpgradeFromAllowedOrigin(request)) {
-            sendResponse(context, HttpResponseStatus.FORBIDDEN);
-            return;
-        }
-
-        // Netty would choose the handshake by the first of the versions
-        if (HandshakeHeaders.repeatsVersion(request)) {
-            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
-            return;
-        }
-
         WebSocketServerConfiguration<T> configuration = webSocketServer.getConfiguration();
+        FullHttpResponse rejection = HandshakeCheck.findRejection(
+            request,
+            webSocketServer.getPath(),
+            configuration,
+            webSocketServer.isStopping()
+        );
+
+        if (rejection != null) {
+            HandshakeRejection.send(context, rejection, observer);
+            return;
+        }
 
         // Netty selects the first subprotocol requested by the client that is also supported (RFC 6455, section 4.2.2)
         List<String> supportedSubprotocols = configuration.getSubprotocols();
@@ -654,37 +576,8 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             .closeOnProtocolViolation(false)
             .build();
 
-        WebSocketServerHandshakerFactory wsFactory = new WebSocketServerHandshakerFactory(
-            getWebSocketLocation(request),
-            subprotocols,
-            decoderConfig
-        );
-
-        WebSocketServerHandshaker handshaker = wsFactory.newHandshaker(request);
-
-        // Only RFC 6455 is supported.
-        // Netty would also accept the drafts 7 and 8, and Hixie handshakes without a version.
-        if (handshaker == null || handshaker.version() != WebSocketVersion.V13) {
-            notifyObserver(observer -> observer.handshakeRejected(HttpResponseStatus.UPGRADE_REQUIRED.code()));
-            context.writeAndFlush(HandshakeRejection.unsupportedVersion()).addListener(ChannelFutureListener.CLOSE);
-            return;
-        }
-
-        if (!HandshakeHeaders.hasValidKey(request)) {
-            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
-            return;
-        }
-
-        // Netty reads only the first line of the header when it selects the subprotocol
-        List<String> requestedSubprotocols = request.headers().getAll(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL);
-        if (requestedSubprotocols.size() > 1) {
-            request.headers().set(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, String.join(", ", requestedSubprotocols));
-        }
-
-        if (!supportedSubprotocols.isEmpty() && !HandshakeHeaders.requestsSupportedSubprotocol(request, supportedSubprotocols)) {
-            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
-            return;
-        }
+        // No address, because Netty sends it only in the Hixie handshakes
+        WebSocketServerHandshaker handshaker = new WebSocketServerHandshaker13(null, subprotocols, decoderConfig);
 
         UpgradeHandler<D> upgradeHandler = webSocketServer.getUpgradeHandler();
         D sessionContext = null;
@@ -693,7 +586,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
             UpgradeRequest upgradeRequest = createUpgradeRequest(context, request);
             UpgradeResponse upgradeResponse = new UpgradeResponse();
             UpgradeResult<D> result;
-            HttpResponse rejection = null;
+            FullHttpResponse upgradeRejection = null;
 
             // A failing handler, or a rejection with headers Netty refuses, is a server error the client still gets a response to
             try {
@@ -701,22 +594,21 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
                 // A missing result rejects the upgrade too, so the client still gets a response
                 if (result == null || !result.isAccepted()) {
-                    rejection = HandshakeRejection.response(
+                    upgradeRejection = HandshakeRejection.response(
                         HttpResponseStatus.valueOf(upgradeResponse.getStatus()),
                         upgradeResponse.getHeaders()
                     );
                 }
             } catch (RuntimeException exception) {
                 // Reported once the response is written, as closeOnException must not drop the pending response
-                sendResponse(context, HttpResponseStatus.INTERNAL_SERVER_ERROR)
+                HandshakeRejection
+                    .send(context, HandshakeRejection.response(HttpResponseStatus.INTERNAL_SERVER_ERROR), observer)
                     .addListener(ignored -> handleCallbackFailure(context, exception));
                 return;
             }
 
-            if (rejection != null) {
-                int status = upgradeResponse.getStatus();
-                notifyObserver(observer -> observer.handshakeRejected(status));
-                context.writeAndFlush(rejection).addListener(ChannelFutureListener.CLOSE);
+            if (upgradeRejection != null) {
+                HandshakeRejection.send(context, upgradeRejection, observer);
                 return;
             }
 
@@ -748,7 +640,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         try {
             handshakeFuture = handshaker.handshake(context.channel(), request);
         } catch (RuntimeException exception) {
-            sendResponse(context, HttpResponseStatus.BAD_REQUEST);
+            HandshakeRejection.send(context, HandshakeRejection.response(HttpResponseStatus.BAD_REQUEST), observer);
             return;
         } finally {
             installingHandshake = false;
@@ -1116,17 +1008,5 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         } catch (Throwable handlerException) {
             LOGGER.warn("WebSocket error handler failed", handlerException);
         }
-    }
-
-    /**
-     * Sends a response with the given status to the client and closes the connection.
-     *
-     * @param context the channel handler context.
-     * @param status  the response status.
-     * @return the future of the write, notified after the connection is closed.
-     */
-    private ChannelFuture sendResponse(ChannelHandlerContext context, HttpResponseStatus status) {
-        notifyObserver(observer -> observer.handshakeRejected(status.code()));
-        return context.writeAndFlush(HandshakeRejection.response(status)).addListener(ChannelFutureListener.CLOSE);
     }
 }

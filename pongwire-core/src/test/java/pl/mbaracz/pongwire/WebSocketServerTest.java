@@ -6,6 +6,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
 import org.junit.jupiter.api.*;
@@ -678,6 +679,25 @@ class WebSocketServerTest {
         ByteBuf response = rejected.readOutbound();
         assertThat(response.toString(StandardCharsets.US_ASCII)).as("New handshake should be rejected").startsWith("HTTP/1.1 503");
         response.release();
+    }
+
+    @Test
+    void shouldRespondWithServiceUnavailableToInvalidRequestWhileStopping() {
+        List<HttpResponseStatus> statuses = new ArrayList<>();
+
+        server
+            .onClose((_, _, _) -> {
+                EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+                Util.performHandshake(channel, "/other");
+                statuses.add(Util.readResponseFromServer(channel).status());
+            })
+            .listen(0);
+        Util.connect(server);
+
+        // Closes the session, so onClose sends the request while the server is stopping
+        server.stop();
+
+        assertThat(statuses).as("Status while stopping").containsExactly(HttpResponseStatus.SERVICE_UNAVAILABLE);
     }
 
     @Test
