@@ -168,8 +168,7 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
             @Override
             protected void handleOversizedMessage(ChannelHandlerContext context, WebSocketFrame oversized) {
                 // Close with 1009 (message too big), like the frame decoder does for an oversized frame
-                context.writeAndFlush(new CloseWebSocketFrame(WebSocketCloseStatus.MESSAGE_TOO_BIG))
-                    .addListener(ChannelFutureListener.CLOSE);
+                ConnectionClosing.sendAndClose(context, new CloseWebSocketFrame(WebSocketCloseStatus.MESSAGE_TOO_BIG));
             }
         });
 

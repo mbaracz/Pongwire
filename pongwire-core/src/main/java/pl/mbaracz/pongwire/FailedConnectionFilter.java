@@ -12,7 +12,7 @@ final class FailedConnectionFilter extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext context, Object message) {
-        if (message instanceof WebSocketFrame frame && ClosingHandshake.isFailed(context.channel())) {
+        if (message instanceof WebSocketFrame frame && ConnectionClosing.isFailed(context.channel())) {
             frame.release();
             return;
         }

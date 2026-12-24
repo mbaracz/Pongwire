@@ -80,7 +80,7 @@ final class MessageSenders {
         BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender
     ) {
         return (message, context) -> {
-            if (ClosingHandshake.isClosing(context.channel())) {
+            if (ConnectionClosing.isClosing(context.channel())) {
                 return context.channel().newFailedFuture(new IllegalStateException("WebSocket session is closing"));
             }
 

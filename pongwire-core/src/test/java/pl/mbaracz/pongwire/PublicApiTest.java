@@ -68,8 +68,8 @@ class PublicApiTest {
     @Test
     void nettyImplementationTypesShouldRemainHidden() {
         assertThat(List.of(
-            ClosingHandshake.class,
             CloseInfo.class,
+            ConnectionClosing.class,
             InMemoryTopicBroker.class,
             ReadGate.class,
             ReservedBitsValidator.class,
