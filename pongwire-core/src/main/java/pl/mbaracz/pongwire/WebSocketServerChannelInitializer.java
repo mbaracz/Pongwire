@@ -1,7 +1,6 @@
 package pl.mbaracz.pongwire;
 
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
@@ -22,8 +21,6 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import pl.mbaracz.pongwire.configuration.WebSocketServerConfiguration;
 
 import javax.net.ssl.SSLParameters;
@@ -38,8 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @param <D> the type of additional data associated with WebSocket sessions.
  */
 class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel> {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(WebSocketServerChannelInitializer.class);
 
     private final WebSocketServer<T, D> webSocketServer;
     private final SslContext sslContext;
@@ -126,10 +121,12 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
         pipeline.addLast(new HttpObjectAggregator(configuration.getMaxHandshakeHeaderSize(), true) {
             @Override
             protected void handleOversizedMessage(ChannelHandlerContext context, HttpMessage oversized) {
-                // Answered with 413 here, so the handler never sees the request and reports it to the observer
-                notifyHandshakeRejected(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE.code());
-                context.writeAndFlush(HandshakeRejection.response(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE))
-                    .addListener(ChannelFutureListener.CLOSE);
+                // Answered here, because the request never reaches the handler
+                HandshakeRejection.send(
+                    context,
+                    HandshakeRejection.response(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE),
+                    webSocketServer.getObserver()
+                );
             }
 
             @Override
@@ -139,7 +136,7 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
                 // A request with an Expect header is answered here too, with 413 for a body past the limit
                 // or 417 for an expectation other than a continue
                 if (response instanceof FullHttpResponse rejection && rejection.status().code() >= 400) {
-                    notifyHandshakeRejected(rejection.status().code());
+                    HandshakeRejection.report(rejection.status(), webSocketServer.getObserver());
                     rejection.release();
                     return HandshakeRejection.response(rejection.status());
                 }
@@ -173,24 +170,6 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
         });
 
         pipeline.addLast(new WebSocketServerHandler<>(webSocketServer));
-    }
-
-    /**
-     * Reports a request the HTTP aggregator rejected to the observer, if any.
-     * Its exceptions are only logged, so a failing observer does not keep the response from being written.
-     */
-    private void notifyHandshakeRejected(int status) {
-        WebSocketServerObserver<T, D> observer = webSocketServer.getObserver();
-
-        if (observer == null) {
-            return;
-        }
-
-        try {
-            observer.handshakeRejected(status);
-        } catch (Throwable exception) {
-            LOGGER.warn("WebSocket server observer failed", exception);
-        }
     }
 
     /**

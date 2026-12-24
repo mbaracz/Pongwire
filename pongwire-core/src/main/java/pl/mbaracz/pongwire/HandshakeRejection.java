@@ -1,6 +1,9 @@
 package pl.mbaracz.pongwire;
 
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -9,17 +12,54 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpStatusClass;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.websocketx.WebSocketVersion;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Responses to requests the server does not upgrade.
- * Each has no body and announces that the connection is closed after it (RFC 9112, section 9.6).
+ * Rejects requests the server does not upgrade.
+ * Every response has no body and announces that the connection is closed after it (RFC 9112, section 9.6).
  */
 final class HandshakeRejection {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(HandshakeRejection.class);
+
     private HandshakeRejection() {
+    }
+
+    /**
+     * Reports the rejection to the observer, sends the response and closes the connection.
+     *
+     * @param context  the channel handler context.
+     * @param response the response that rejects the request.
+     * @param observer the observer of the server, or null.
+     * @return the future of the write, notified after the connection is closed.
+     */
+    static ChannelFuture send(
+        ChannelHandlerContext context,
+        FullHttpResponse response,
+        WebSocketServerObserver<?, ?> observer
+    ) {
+        report(response.status(), observer);
+        return context.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+    }
+
+    /**
+     * Reports a rejection to the observer, if any.
+     * Its exceptions are only logged, so a failing observer does not keep the response from being written.
+     */
+    static void report(HttpResponseStatus status, WebSocketServerObserver<?, ?> observer) {
+        if (observer == null) {
+            return;
+        }
+
+        try {
+            observer.handshakeRejected(status.code());
+        } catch (Throwable exception) {
+            LOGGER.warn("WebSocket server observer failed", exception);
+        }
     }
 
     /**
