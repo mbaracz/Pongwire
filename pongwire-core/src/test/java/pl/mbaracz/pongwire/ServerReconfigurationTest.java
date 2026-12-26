@@ -214,6 +214,37 @@ class ServerReconfigurationTest {
     }
 
     @Test
+    void shouldKeepLimitsCompressionAndMissingOriginWhenConfigureIsCalledAgain() {
+        server.configure(configurer -> configurer
+            .setMaxMessageSize(2 * 1024 * 1024)
+            .setMaxConnections(100)
+            .setMaxConnectionsPerAddress(10)
+            .setMaxConcurrentTlsHandshakes(5)
+            .setAllowMissingOrigin(true)
+            .setCompressionLevel(1)
+            .setCompressionThreshold(512)
+            .setServerNoContextTakeover(true)
+        );
+
+        // Change one setting only
+        server.configure(configurer -> configurer.setMaxFrameSize(1024));
+
+        WebSocketServerConfiguration<String> configuration = server.getConfiguration();
+
+        assertThat(configuration.getMaxFrameSize()).as("Changed setting should be applied").isEqualTo(1024);
+        assertSoftly(softly -> {
+            softly.assertThat(configuration.getMaxMessageSize()).as("maxMessageSize").isEqualTo(2 * 1024 * 1024);
+            softly.assertThat(configuration.getMaxConnections()).as("maxConnections").isEqualTo(100);
+            softly.assertThat(configuration.getMaxConnectionsPerAddress()).as("maxConnectionsPerAddress").isEqualTo(10);
+            softly.assertThat(configuration.getMaxConcurrentTlsHandshakes()).as("maxConcurrentTlsHandshakes").isEqualTo(5);
+            softly.assertThat(configuration.isAllowMissingOrigin()).as("allowMissingOrigin").isTrue();
+            softly.assertThat(configuration.getCompressionLevel()).as("compressionLevel").isEqualTo(1);
+            softly.assertThat(configuration.getCompressionThreshold()).as("compressionThreshold").isEqualTo(512);
+            softly.assertThat(configuration.isServerNoContextTakeover()).as("serverNoContextTakeover").isTrue();
+        });
+    }
+
+    @Test
     void shouldUseLastBuiltConfigurationWhenServerStarts() {
         server
             .configure(configurer -> configurer
