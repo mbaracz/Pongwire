@@ -17,203 +17,10 @@ import java.util.regex.Pattern;
  */
 public final class WebSocketServerConfiguration<T> {
 
-    /**
-     * Indicates whether text frames are allowed.
-     * If false, a text message closes the connection with status 1003.
-     */
-    private final boolean allowTextFrames;
+    private final Settings<T> settings;
 
-    /**
-     * If true, responses will contain binary frame instead of text frame.
-     */
-    private final boolean respondWithBinaryFrame;
-
-    /**
-     * Indicates whether binary frames are allowed.
-     * If false, a binary message closes the connection with status 1003.
-     */
-    private final boolean allowBinaryFrames;
-
-    private final TlsConfiguration tlsConfiguration;
-
-    /**
-     * Indicates whether the connection should be closed on an exception.
-     */
-    private final boolean closeOnException;
-
-    /**
-     * Maximum total size of the HTTP headers in a WebSocket upgrade request.
-     */
-    private final int maxHandshakeHeaderSize;
-
-    /**
-     * Maximum payload size of a single WebSocket frame.
-     */
-    private final int maxFrameSize;
-
-    /**
-     * Maximum size of a complete WebSocket message, including all fragments.
-     */
-    private final int maxMessageSize;
-
-    /**
-     * Time a connection has to complete the WebSocket handshake before it is closed.
-     */
-    private final Duration handshakeTimeout;
-
-    /**
-     * Time without received data after which a session is pinged, null if heartbeat is disabled.
-     */
-    private final Duration heartbeatInterval;
-
-    /**
-     * Time to wait for the pong after a heartbeat ping before the session is closed.
-     */
-    private final Duration heartbeatTimeout;
-
-    /**
-     * Time without an application message after which a session is closed, null to disable the timeout.
-     */
-    private final Duration idleTimeout;
-
-    /**
-     * Time to wait for the client's close frame after the server sent its own before the connection is closed.
-     */
-    private final Duration closeTimeout;
-
-    /**
-     * Time a topic broker operation may take before it fails.
-     */
-    private final Duration brokerOperationTimeout;
-
-    /**
-     * Executor running the application callbacks, null to run them on the event loop.
-     */
-    private final Executor callbackExecutor;
-
-    /**
-     * Callbacks of a session that may wait for the callback executor before the server stops reading from the session.
-     */
-    private final int maxPendingCallbacks;
-
-    /**
-     * Open connections the server accepts, 0 for no limit.
-     */
-    private final int maxConnections;
-
-    /**
-     * Open connections the server accepts from one IP address, 0 for no limit.
-     */
-    private final int maxConnectionsPerAddress;
-
-    /**
-     * TLS handshakes the server runs at once, 0 for no limit.
-     */
-    private final int maxConcurrentTlsHandshakes;
-
-    /**
-     * Low write buffer watermark in bytes, or null to use the Netty default.
-     */
-    private final Integer writeBufferLowWaterMark;
-
-    /**
-     * High write buffer watermark in bytes, or null to use the Netty default.
-     */
-    private final Integer writeBufferHighWaterMark;
-    /**
-     * Policy for new messages while a connection is unwritable.
-     */
-    private final BackpressurePolicy backpressurePolicy;
-
-    /**
-     * Time a connection may stay unwritable before it is closed, null to keep unwritable connections open.
-     */
-    private final Duration unwritableTimeout;
-
-    /**
-     * List of allowed origins.
-     */
-    private final List<String> allowedOrigins;
-
-    /**
-     * Pattern for allowed origins.
-     */
-    private final Pattern allowedOriginPattern;
-
-    /**
-     * Whether an upgrade without an Origin header passes the origin check.
-     */
-    private final boolean allowMissingOrigin;
-
-    /**
-     * Subprotocols the server supports, empty if subprotocols are not negotiated.
-     */
-    private final List<String> subprotocols;
-
-    /**
-     * Indicates whether the permessage-deflate compression is negotiated with clients that offer it.
-     */
-    private final boolean compressionEnabled;
-
-    /**
-     * The deflate level of compressed messages, from 0 to 9.
-     */
-    private final int compressionLevel;
-
-    /**
-     * Frames smaller than this many bytes are sent uncompressed.
-     */
-    private final int compressionThreshold;
-
-    /**
-     * Whether the server resets its compression context after every message.
-     */
-    private final boolean serverNoContextTakeover;
-
-    /**
-     * Message encoder for encoding messages of type T.
-     */
-    private final MessageEncoder<T> messageEncoder;
-
-    /**
-     * Message decoder for decoding messages of type T.
-     */
-    private final MessageDecoder<T> messageDecoder;
-
-    private WebSocketServerConfiguration(Builder<T> builder) {
-        this.allowTextFrames = builder.allowTextFrames;
-        this.respondWithBinaryFrame = builder.respondWithBinaryFrame;
-        this.allowBinaryFrames = builder.allowBinaryFrames;
-        this.tlsConfiguration = builder.tlsConfiguration;
-        this.closeOnException = builder.closeOnException;
-        this.maxHandshakeHeaderSize = builder.maxHandshakeHeaderSize;
-        this.maxFrameSize = builder.maxFrameSize;
-        this.maxMessageSize = builder.maxMessageSize;
-        this.handshakeTimeout = builder.handshakeTimeout;
-        this.heartbeatInterval = builder.heartbeatInterval;
-        this.heartbeatTimeout = builder.heartbeatTimeout;
-        this.idleTimeout = builder.idleTimeout;
-        this.closeTimeout = builder.closeTimeout;
-        this.brokerOperationTimeout = builder.brokerOperationTimeout;
-        this.callbackExecutor = builder.callbackExecutor;
-        this.maxPendingCallbacks = builder.maxPendingCallbacks;
-        this.maxConnections = builder.maxConnections;
-        this.maxConnectionsPerAddress = builder.maxConnectionsPerAddress;
-        this.maxConcurrentTlsHandshakes = builder.maxConcurrentTlsHandshakes;
-        this.writeBufferLowWaterMark = builder.writeBufferLowWaterMark;
-        this.writeBufferHighWaterMark = builder.writeBufferHighWaterMark;
-        this.backpressurePolicy = builder.backpressurePolicy;
-        this.unwritableTimeout = builder.unwritableTimeout;
-        this.allowedOrigins = builder.allowedOrigins;
-        this.allowedOriginPattern = builder.allowedOriginPattern;
-        this.allowMissingOrigin = builder.allowMissingOrigin;
-        this.subprotocols = builder.subprotocols;
-        this.compressionEnabled = builder.compressionEnabled;
-        this.compressionLevel = builder.compressionLevel;
-        this.compressionThreshold = builder.compressionThreshold;
-        this.serverNoContextTakeover = builder.serverNoContextTakeover;
-        this.messageEncoder = builder.messageEncoder;
-        this.messageDecoder = builder.messageDecoder;
+    private WebSocketServerConfiguration(Settings<T> settings) {
+        this.settings = settings;
     }
 
     /**
@@ -223,7 +30,7 @@ public final class WebSocketServerConfiguration<T> {
      * @return The new builder.
      */
     public static <T> Builder<T> builder() {
-        return new Builder<>();
+        return new Builder<>(new Settings<>());
     }
 
     /**
@@ -232,187 +39,146 @@ public final class WebSocketServerConfiguration<T> {
      * @return The new builder.
      */
     public Builder<T> toBuilder() {
-        Builder<T> builder = new Builder<>();
-        builder.allowTextFrames = allowTextFrames;
-        builder.respondWithBinaryFrame = respondWithBinaryFrame;
-        builder.allowBinaryFrames = allowBinaryFrames;
-        builder.tlsConfiguration = tlsConfiguration;
-        builder.closeOnException = closeOnException;
-        builder.maxHandshakeHeaderSize = maxHandshakeHeaderSize;
-        builder.maxFrameSize = maxFrameSize;
-        builder.maxMessageSize = maxMessageSize;
-        builder.handshakeTimeout = handshakeTimeout;
-        builder.heartbeatInterval = heartbeatInterval;
-        builder.heartbeatTimeout = heartbeatTimeout;
-        builder.idleTimeout = idleTimeout;
-        builder.closeTimeout = closeTimeout;
-        builder.brokerOperationTimeout = brokerOperationTimeout;
-        builder.callbackExecutor = callbackExecutor;
-        builder.maxPendingCallbacks = maxPendingCallbacks;
-        builder.maxConnections = maxConnections;
-        builder.maxConnectionsPerAddress = maxConnectionsPerAddress;
-        builder.maxConcurrentTlsHandshakes = maxConcurrentTlsHandshakes;
-        builder.writeBufferLowWaterMark = writeBufferLowWaterMark;
-        builder.writeBufferHighWaterMark = writeBufferHighWaterMark;
-        builder.backpressurePolicy = backpressurePolicy;
-        builder.unwritableTimeout = unwritableTimeout;
-        builder.allowedOrigins = allowedOrigins;
-        builder.allowedOriginPattern = allowedOriginPattern;
-        builder.allowMissingOrigin = allowMissingOrigin;
-        builder.subprotocols = subprotocols;
-        builder.compressionEnabled = compressionEnabled;
-        builder.compressionLevel = compressionLevel;
-        builder.compressionThreshold = compressionThreshold;
-        builder.serverNoContextTakeover = serverNoContextTakeover;
-        builder.messageEncoder = messageEncoder;
-        builder.messageDecoder = messageDecoder;
-        return builder;
+        return new Builder<>(settings.copy());
     }
 
     public boolean isAllowTextFrames() {
-        return allowTextFrames;
+        return settings.allowTextFrames;
     }
 
     public boolean isRespondWithBinaryFrame() {
-        return respondWithBinaryFrame;
+        return settings.respondWithBinaryFrame;
     }
 
     public boolean isAllowBinaryFrames() {
-        return allowBinaryFrames;
+        return settings.allowBinaryFrames;
     }
 
     public TlsConfiguration getTlsConfiguration() {
-        return tlsConfiguration;
+        return settings.tlsConfiguration;
     }
 
     public boolean isCloseOnException() {
-        return closeOnException;
+        return settings.closeOnException;
     }
 
     public int getMaxHandshakeHeaderSize() {
-        return maxHandshakeHeaderSize;
+        return settings.maxHandshakeHeaderSize;
     }
 
     public int getMaxFrameSize() {
-        return maxFrameSize;
+        return settings.maxFrameSize;
     }
 
     public int getMaxMessageSize() {
-        return maxMessageSize;
+        return settings.maxMessageSize;
     }
 
     public Duration getHandshakeTimeout() {
-        return handshakeTimeout;
+        return settings.handshakeTimeout;
     }
 
     public Duration getHeartbeatInterval() {
-        return heartbeatInterval;
+        return settings.heartbeatInterval;
     }
 
     public Duration getHeartbeatTimeout() {
-        return heartbeatTimeout;
+        return settings.heartbeatTimeout;
     }
 
     public Duration getIdleTimeout() {
-        return idleTimeout;
+        return settings.idleTimeout;
     }
 
     public Duration getCloseTimeout() {
-        return closeTimeout;
+        return settings.closeTimeout;
     }
 
     public Duration getBrokerOperationTimeout() {
-        return brokerOperationTimeout;
+        return settings.brokerOperationTimeout;
     }
 
     public Executor getCallbackExecutor() {
-        return callbackExecutor;
+        return settings.callbackExecutor;
     }
 
     public int getMaxPendingCallbacks() {
-        return maxPendingCallbacks;
+        return settings.maxPendingCallbacks;
     }
 
     public int getMaxConnections() {
-        return maxConnections;
+        return settings.maxConnections;
     }
 
     public int getMaxConnectionsPerAddress() {
-        return maxConnectionsPerAddress;
+        return settings.maxConnectionsPerAddress;
     }
 
     public int getMaxConcurrentTlsHandshakes() {
-        return maxConcurrentTlsHandshakes;
+        return settings.maxConcurrentTlsHandshakes;
     }
 
     public Integer getWriteBufferLowWaterMark() {
-        return writeBufferLowWaterMark;
+        return settings.writeBufferLowWaterMark;
     }
 
     public Integer getWriteBufferHighWaterMark() {
-        return writeBufferHighWaterMark;
+        return settings.writeBufferHighWaterMark;
     }
 
     public BackpressurePolicy getBackpressurePolicy() {
-        return backpressurePolicy;
+        return settings.backpressurePolicy;
     }
 
     public Duration getUnwritableTimeout() {
-        return unwritableTimeout;
+        return settings.unwritableTimeout;
     }
 
     public List<String> getAllowedOrigins() {
-        return allowedOrigins;
+        return settings.allowedOrigins;
     }
 
     public Pattern getAllowedOriginPattern() {
-        return allowedOriginPattern;
+        return settings.allowedOriginPattern;
     }
 
     public boolean isAllowMissingOrigin() {
-        return allowMissingOrigin;
+        return settings.allowMissingOrigin;
     }
 
     public List<String> getSubprotocols() {
-        return subprotocols;
+        return settings.subprotocols;
     }
 
     public boolean isCompressionEnabled() {
-        return compressionEnabled;
+        return settings.compressionEnabled;
     }
 
     public int getCompressionLevel() {
-        return compressionLevel;
+        return settings.compressionLevel;
     }
 
     public int getCompressionThreshold() {
-        return compressionThreshold;
+        return settings.compressionThreshold;
     }
 
     public boolean isServerNoContextTakeover() {
-        return serverNoContextTakeover;
+        return settings.serverNoContextTakeover;
     }
 
     public MessageEncoder<T> getMessageEncoder() {
-        return messageEncoder;
+        return settings.messageEncoder;
     }
 
     public MessageDecoder<T> getMessageDecoder() {
-        return messageDecoder;
+        return settings.messageDecoder;
     }
 
     /**
-     * Builder of a {@link WebSocketServerConfiguration}, given to the configurer of {@code WebSocketServer.configure()}.
-     *
-     * @param <T> the type of WebSocket messages.
+     * The values of the settings, the defaults until a setter changes them.
+     * The builder and every configuration hold their own copy, so a built configuration never changes.
      */
-    public static final class Builder<T> {
-
-        // A token of RFC 9110 (section 5.6.2), which a subprotocol name is
-        private static final Pattern SUBPROTOCOL = Pattern.compile("[!#$%&'*+\\-.^_`|~0-9A-Za-z]+");
-
-        // The event loops schedule timeouts in nanoseconds, a longer duration would overflow
-        private static final Duration MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE);
+    private static final class Settings<T> implements Cloneable {
 
         private boolean allowTextFrames = true;
         private boolean respondWithBinaryFrame;
@@ -433,14 +199,20 @@ public final class WebSocketServerConfiguration<T> {
         private int maxConnections;
         private int maxConnectionsPerAddress;
         private int maxConcurrentTlsHandshakes;
+
+        // Both are null to use the Netty defaults
         private Integer writeBufferLowWaterMark;
         private Integer writeBufferHighWaterMark;
+
         private BackpressurePolicy backpressurePolicy = BackpressurePolicy.BUFFER;
         private Duration unwritableTimeout;
         private List<String> allowedOrigins;
         private Pattern allowedOriginPattern;
         private boolean allowMissingOrigin;
+
+        // Empty if subprotocols are not negotiated
         private List<String> subprotocols = List.of();
+
         private boolean compressionEnabled;
         private int compressionLevel = 6;
         private int compressionThreshold;
@@ -448,7 +220,34 @@ public final class WebSocketServerConfiguration<T> {
         private MessageEncoder<T> messageEncoder;
         private MessageDecoder<T> messageDecoder;
 
-        private Builder() {
+        @SuppressWarnings("unchecked")
+        private Settings<T> copy() {
+            try {
+                // Copies every field, so a setting added later is copied too
+                return (Settings<T>) super.clone();
+            } catch (CloneNotSupportedException exception) {
+                throw new AssertionError(exception);
+            }
+        }
+    }
+
+    /**
+     * Builder of a {@link WebSocketServerConfiguration}, given to the configurer of {@code WebSocketServer.configure()}.
+     *
+     * @param <T> the type of WebSocket messages.
+     */
+    public static final class Builder<T> {
+
+        // A token of RFC 9110 (section 5.6.2), which a subprotocol name is
+        private static final Pattern SUBPROTOCOL = Pattern.compile("[!#$%&'*+\\-.^_`|~0-9A-Za-z]+");
+
+        // The event loops schedule timeouts in nanoseconds, a longer duration would overflow
+        private static final Duration MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE);
+
+        private final Settings<T> settings;
+
+        private Builder(Settings<T> settings) {
+            this.settings = settings;
         }
 
         /**
@@ -458,7 +257,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setTlsConfiguration(TlsConfiguration tlsConfiguration) {
-            this.tlsConfiguration = tlsConfiguration;
+            settings.tlsConfiguration = tlsConfiguration;
             return this;
         }
 
@@ -470,7 +269,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setCloseOnException(boolean closeOnException) {
-            this.closeOnException = closeOnException;
+            settings.closeOnException = closeOnException;
             return this;
         }
 
@@ -486,7 +285,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxHandshakeHeaderSize <= 0) {
                 throw new IllegalArgumentException("Maximum handshake header size must be positive!");
             }
-            this.maxHandshakeHeaderSize = maxHandshakeHeaderSize;
+            settings.maxHandshakeHeaderSize = maxHandshakeHeaderSize;
             return this;
         }
 
@@ -503,7 +302,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxFrameSize <= 0) {
                 throw new IllegalArgumentException("Maximum frame size must be positive!");
             }
-            this.maxFrameSize = maxFrameSize;
+            settings.maxFrameSize = maxFrameSize;
             return this;
         }
 
@@ -520,7 +319,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxMessageSize <= 0) {
                 throw new IllegalArgumentException("Maximum message size must be positive!");
             }
-            this.maxMessageSize = maxMessageSize;
+            settings.maxMessageSize = maxMessageSize;
             return this;
         }
 
@@ -536,7 +335,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Handshake timeout must be positive!");
             }
             requireSchedulable(handshakeTimeout, "Handshake timeout");
-            this.handshakeTimeout = handshakeTimeout;
+            settings.handshakeTimeout = handshakeTimeout;
             return this;
         }
 
@@ -552,7 +351,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Heartbeat interval must be positive!");
             }
             requireSchedulable(heartbeatInterval, "Heartbeat interval");
-            this.heartbeatInterval = heartbeatInterval;
+            settings.heartbeatInterval = heartbeatInterval;
             return this;
         }
 
@@ -568,7 +367,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Heartbeat timeout must be positive!");
             }
             requireSchedulable(heartbeatTimeout, "Heartbeat timeout");
-            this.heartbeatTimeout = heartbeatTimeout;
+            settings.heartbeatTimeout = heartbeatTimeout;
             return this;
         }
 
@@ -584,7 +383,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Idle timeout must be positive!");
             }
             requireSchedulable(idleTimeout, "Idle timeout");
-            this.idleTimeout = idleTimeout;
+            settings.idleTimeout = idleTimeout;
             return this;
         }
 
@@ -599,7 +398,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Close timeout must be positive!");
             }
             requireSchedulable(closeTimeout, "Close timeout");
-            this.closeTimeout = closeTimeout;
+            settings.closeTimeout = closeTimeout;
             return this;
         }
 
@@ -616,7 +415,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Broker operation timeout must be positive!");
             }
             requireSchedulable(brokerOperationTimeout, "Broker operation timeout");
-            this.brokerOperationTimeout = brokerOperationTimeout;
+            settings.brokerOperationTimeout = brokerOperationTimeout;
             return this;
         }
 
@@ -631,7 +430,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setCallbackExecutor(Executor callbackExecutor) {
-            this.callbackExecutor = callbackExecutor;
+            settings.callbackExecutor = callbackExecutor;
             return this;
         }
 
@@ -647,7 +446,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxPendingCallbacks <= 0) {
                 throw new IllegalArgumentException("Max pending callbacks must be positive!");
             }
-            this.maxPendingCallbacks = maxPendingCallbacks;
+            settings.maxPendingCallbacks = maxPendingCallbacks;
             return this;
         }
 
@@ -667,7 +466,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxConnections < 0) {
                 throw new IllegalArgumentException("Max connections must not be negative!");
             }
-            this.maxConnections = maxConnections;
+            settings.maxConnections = maxConnections;
             return this;
         }
 
@@ -682,7 +481,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxConnectionsPerAddress < 0) {
                 throw new IllegalArgumentException("Max connections per address must not be negative!");
             }
-            this.maxConnectionsPerAddress = maxConnectionsPerAddress;
+            settings.maxConnectionsPerAddress = maxConnectionsPerAddress;
             return this;
         }
 
@@ -699,7 +498,7 @@ public final class WebSocketServerConfiguration<T> {
             if (maxConcurrentTlsHandshakes < 0) {
                 throw new IllegalArgumentException("Max concurrent TLS handshakes must not be negative!");
             }
-            this.maxConcurrentTlsHandshakes = maxConcurrentTlsHandshakes;
+            settings.maxConcurrentTlsHandshakes = maxConcurrentTlsHandshakes;
             return this;
         }
 
@@ -722,8 +521,8 @@ public final class WebSocketServerConfiguration<T> {
             if (high < low) {
                 throw new IllegalArgumentException("High write buffer watermark must not be lower than the low watermark!");
             }
-            this.writeBufferLowWaterMark = low;
-            this.writeBufferHighWaterMark = high;
+            settings.writeBufferLowWaterMark = low;
+            settings.writeBufferHighWaterMark = high;
             return this;
         }
 
@@ -742,7 +541,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setBackpressurePolicy(BackpressurePolicy backpressurePolicy) {
-            this.backpressurePolicy = Objects.requireNonNull(backpressurePolicy, "Backpressure policy must not be null!");
+            settings.backpressurePolicy = Objects.requireNonNull(backpressurePolicy, "Backpressure policy must not be null!");
             return this;
         }
 
@@ -760,7 +559,7 @@ public final class WebSocketServerConfiguration<T> {
                 throw new IllegalArgumentException("Unwritable timeout must be positive!");
             }
             requireSchedulable(unwritableTimeout, "Unwritable timeout");
-            this.unwritableTimeout = unwritableTimeout;
+            settings.unwritableTimeout = unwritableTimeout;
             return this;
         }
 
@@ -774,7 +573,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowedOrigins(String... origins) {
-            this.allowedOrigins = List.of(origins);
+            settings.allowedOrigins = List.of(origins);
             return this;
         }
 
@@ -788,7 +587,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowedOrigins(List<String> origins) {
-            this.allowedOrigins = origins == null ? null : List.copyOf(origins);
+            settings.allowedOrigins = origins == null ? null : List.copyOf(origins);
             return this;
         }
 
@@ -811,7 +610,7 @@ public final class WebSocketServerConfiguration<T> {
                     throw new IllegalArgumentException("Subprotocol must be one token: " + subprotocol);
                 }
             }
-            this.subprotocols = List.of(subprotocols);
+            settings.subprotocols = List.of(subprotocols);
             return this;
         }
 
@@ -828,7 +627,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setCompressionEnabled(boolean compressionEnabled) {
-            this.compressionEnabled = compressionEnabled;
+            settings.compressionEnabled = compressionEnabled;
             return this;
         }
 
@@ -844,7 +643,7 @@ public final class WebSocketServerConfiguration<T> {
             if (compressionLevel < 0 || compressionLevel > 9) {
                 throw new IllegalArgumentException("Compression level must be between 0 and 9!");
             }
-            this.compressionLevel = compressionLevel;
+            settings.compressionLevel = compressionLevel;
             return this;
         }
 
@@ -858,7 +657,7 @@ public final class WebSocketServerConfiguration<T> {
             if (compressionThreshold < 0) {
                 throw new IllegalArgumentException("Compression threshold must not be negative!");
             }
-            this.compressionThreshold = compressionThreshold;
+            settings.compressionThreshold = compressionThreshold;
             return this;
         }
 
@@ -872,7 +671,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setServerNoContextTakeover(boolean serverNoContextTakeover) {
-            this.serverNoContextTakeover = serverNoContextTakeover;
+            settings.serverNoContextTakeover = serverNoContextTakeover;
             return this;
         }
 
@@ -884,7 +683,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowedOriginPattern(Pattern pattern) {
-            this.allowedOriginPattern = pattern;
+            settings.allowedOriginPattern = pattern;
             return this;
         }
 
@@ -897,7 +696,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowMissingOrigin(boolean allowMissingOrigin) {
-            this.allowMissingOrigin = allowMissingOrigin;
+            settings.allowMissingOrigin = allowMissingOrigin;
             return this;
         }
 
@@ -908,7 +707,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setMessageEncoder(MessageEncoder<T> encoder) {
-            this.messageEncoder = encoder;
+            settings.messageEncoder = encoder;
             return this;
         }
 
@@ -919,7 +718,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setMessageDecoder(MessageDecoder<T> decoder) {
-            this.messageDecoder = decoder;
+            settings.messageDecoder = decoder;
             return this;
         }
 
@@ -932,7 +731,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowTextFrames(boolean allowTextFrames) {
-            this.allowTextFrames = allowTextFrames;
+            settings.allowTextFrames = allowTextFrames;
             return this;
         }
 
@@ -943,7 +742,7 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setAllowBinaryFrames(boolean allowBinaryFrames) {
-            this.allowBinaryFrames = allowBinaryFrames;
+            settings.allowBinaryFrames = allowBinaryFrames;
             return this;
         }
 
@@ -954,8 +753,14 @@ public final class WebSocketServerConfiguration<T> {
          * @return This builder.
          */
         public Builder<T> setRespondWithBinaryFrame(boolean respondWithBinaryFrame) {
-            this.respondWithBinaryFrame = respondWithBinaryFrame;
+            settings.respondWithBinaryFrame = respondWithBinaryFrame;
             return this;
+        }
+
+        private static void requireSchedulable(Duration duration, String name) {
+            if (duration != null && duration.compareTo(MAX_DURATION) > 0) {
+                throw new IllegalArgumentException(name + " must not exceed 292 years!");
+            }
         }
 
         /**
@@ -964,17 +769,11 @@ public final class WebSocketServerConfiguration<T> {
          * @return The new WebSocketServerConfiguration instance.
          * @throws IllegalArgumentException if the maximum frame size exceeds the maximum message size.
          */
-        private static void requireSchedulable(Duration duration, String name) {
-            if (duration != null && duration.compareTo(MAX_DURATION) > 0) {
-                throw new IllegalArgumentException(name + " must not exceed 292 years!");
-            }
-        }
-
         public WebSocketServerConfiguration<T> build() {
-            if (maxFrameSize > maxMessageSize) {
+            if (settings.maxFrameSize > settings.maxMessageSize) {
                 throw new IllegalArgumentException("Maximum frame size must not exceed maximum message size!");
             }
-            return new WebSocketServerConfiguration<>(this);
+            return new WebSocketServerConfiguration<>(settings.copy());
         }
     }
 }
