@@ -11,10 +11,8 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 /**
  * Represents a WebSocket session with a client, maintaining connection details and enabling message sending.
@@ -28,7 +26,7 @@ public class WebSocketSession<T, D> {
     static final int MAX_CLOSE_STATUS_CODE = 4999;
     private static final int MAX_CLOSE_REASON_LENGTH = 123;
 
-    private final BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender;
+    private final MessageSender messageSender;
     private final Function<T, byte[]> encoder;
     private final ChannelHandlerContext channelContext;
     private final D context;
@@ -44,7 +42,7 @@ public class WebSocketSession<T, D> {
      */
     WebSocketSession(
         ChannelHandlerContext channelContext,
-        BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender,
+        MessageSender messageSender,
         Function<T, byte[]> encoder,
         D context,
         Duration closeTimeout
@@ -134,7 +132,7 @@ public class WebSocketSession<T, D> {
      */
     public void sendMessage(T message) {
         Objects.requireNonNull(message, "Message must not be null!");
-        messageSender.apply(() -> encoder.apply(message), channelContext);
+        messageSender.send(() -> encoder.apply(message), channelContext);
     }
 
     /**
@@ -143,7 +141,7 @@ public class WebSocketSession<T, D> {
      * @param payload the encoded message.
      */
     void sendEncoded(byte[] payload) {
-        messageSender.apply(() -> payload, channelContext);
+        messageSender.send(() -> payload, channelContext);
     }
 
     /**
@@ -161,7 +159,7 @@ public class WebSocketSession<T, D> {
         CompletableFuture<Void> result = new CompletableFuture<>();
 
         try {
-            whenDone(messageSender.apply(() -> encoder.apply(message), channelContext), write -> {
+            whenDone(messageSender.send(() -> encoder.apply(message), channelContext), write -> {
                 if (write.isSuccess()) {
                     result.complete(null);
                 } else {
