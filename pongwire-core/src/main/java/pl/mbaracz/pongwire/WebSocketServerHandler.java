@@ -43,9 +43,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.zip.DataFormatException;
 
 /**
@@ -60,7 +58,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
 
     private static final String OUTBOUND_CLOSE_INFO = "outboundCloseInfo";
 
-    private final BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender;
+    private final MessageSender messageSender;
     private final WebSocketServer<T, D> webSocketServer;
     private final ErrorHandler<T, D> errorHandler;
     private final WebSocketServerObserver<T, D> observer;
@@ -120,13 +118,11 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
         this.errorHandler = webSocketServer.getErrorHandler();
         this.observer = webSocketServer.getObserver();
         this.timeouts = new SessionTimeouts(webSocketServer);
-        this.messageSender = MessageSenders.sendOnEventLoop(
-            MessageSenders.rejectMessagesWhileClosing(
-                MessageSenders.rejectMessagesUnderBackpressure(
-                    observeSends(MessageSenders.getMessageSender(webSocketServer.getConfiguration())),
-                    webSocketServer.getConfiguration().getBackpressurePolicy()
-                )
-            )
+        this.messageSender = new SessionMessageSender(
+            webSocketServer.getConfiguration(),
+            this::handleMessageSent,
+            this::handleEncoderFailure,
+            this::handleWriteFailure
         );
 
         Executor executor = webSocketServer.getConfiguration().getCallbackExecutor();
@@ -134,44 +130,40 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
     }
 
     /**
-     * Reports encoder and write failures through the same channel exception path as inbound failures,
-     * and notifies the observer about every message written.
-     * Encoder exceptions are converted to failed futures so asynchronous callers always receive
-     * them through their stage.
-     *
-     * @param messageSender the message sender.
-     * @return the message sender observing its writes.
+     * Notifies the observer about a message written.
+     * Runs on the event loop, where the session was opened before it could send anything.
      */
-    private BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> observeSends(
-        BiFunction<Supplier<byte[]>, ChannelHandlerContext, ChannelFuture> messageSender
-    ) {
-        return (message, context) -> {
-            ChannelFuture write;
+    private void handleMessageSent() {
+        if (observer != null) {
+            notifyObserver(observer -> observer.messageSent(openedSession));
+        }
+    }
 
-            try {
-                write = messageSender.apply(message, context);
-            } catch (RuntimeException exception) {
-                // The encoder failed, a server failure whatever the type of the exception
-                if (!closeHandled && context.channel().isActive()) {
-                    handleCallbackFailure(context, exception);
-                }
-                return context.channel().newFailedFuture(exception);
-            }
+    /**
+     * Reports a message that could not be encoded, a server failure whatever the type of the exception.
+     * After the connection dropped, only the caller's stage fails.
+     *
+     * @param context the channel handler context.
+     * @param failure the failure of the encoder.
+     */
+    private void handleEncoderFailure(ChannelHandlerContext context, Throwable failure) {
+        if (!closeHandled && context.channel().isActive()) {
+            handleCallbackFailure(context, failure);
+        }
+    }
 
-            write.addListener(result -> {
-                if (result.isSuccess()) {
-                    // The listener runs on the event loop, where the session was opened before it could send anything
-                    if (observer != null) {
-                        notifyObserver(observer -> observer.messageSent(openedSession));
-                    }
-                } else if (!closeHandled && context.channel().isActive()) {
-                    // A send racing the closure of the session fails only the caller's stage, the session was already reported closed
-                    handleFailure(context, result.cause());
-                }
-            });
-
-            return write;
-        };
+    /**
+     * Reports a message that could not be written, through the same path as inbound failures.
+     * After the client's close frame or a dropped connection, only the caller's stage fails,
+     * because the closure is reported on its own.
+     *
+     * @param context the channel handler context.
+     * @param failure the cause of the failed write.
+     */
+    private void handleWriteFailure(ChannelHandlerContext context, Throwable failure) {
+        if (!closeHandled && context.channel().isActive()) {
+            handleFailure(context, failure);
+        }
     }
 
     @Override
