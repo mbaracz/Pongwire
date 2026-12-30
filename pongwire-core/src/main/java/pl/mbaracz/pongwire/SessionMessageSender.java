@@ -67,7 +67,7 @@ final class SessionMessageSender implements MessageSender {
             write = context.writeAndFlush(
                 configuration.isRespondWithBinaryFrame() ? new BinaryWebSocketFrame(content) : new TextWebSocketFrame(content)
             );
-        } catch (RuntimeException exception) {
+        } catch (Throwable exception) {
             onEncoderFailure.accept(context, exception);
             return channel.newFailedFuture(exception);
         }

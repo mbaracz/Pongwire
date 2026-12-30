@@ -591,7 +591,7 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
                         upgradeResponse.getHeaders()
                     );
                 }
-            } catch (RuntimeException exception) {
+            } catch (Throwable exception) {
                 // Reported once the response is written, as closeOnException must not drop the pending response
                 HandshakeRejection
                     .send(context, HandshakeRejection.response(HttpResponseStatus.INTERNAL_SERVER_ERROR), observer)

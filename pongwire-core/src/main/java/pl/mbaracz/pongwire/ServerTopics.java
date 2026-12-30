@@ -291,7 +291,7 @@ final class ServerTopics<T, D> {
         if (!(broker instanceof InMemoryTopicBroker<T>)) {
             try {
                 webSocketServer.encode(message);
-            } catch (RuntimeException exception) {
+            } catch (Throwable exception) {
                 return readOnly(CompletableFuture.failedFuture(exception));
             }
         }
@@ -360,7 +360,7 @@ final class ServerTopics<T, D> {
         // before the broker sees it.
         try {
             payload = webSocketServer.encode(message);
-        } catch (RuntimeException exception) {
+        } catch (Throwable exception) {
             LOGGER.error("Could not encode a topic message", exception);
             notifyObserver(exception);
             throw exception;
