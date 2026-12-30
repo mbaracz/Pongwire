@@ -89,7 +89,7 @@ final class SerialExecutor {
                             scheduleNext();
                         }
                     });
-                } catch (RuntimeException exception) {
+                } catch (Throwable exception) {
                     // A task that ran on this thread and threw is not a rejected one
                     if (ranOn[0] == thread) {
                         throw exception;
