@@ -77,6 +77,15 @@ class ApplicationErrorTest {
         return List.of(new StackOverflowError("application failed"), new IOException("application failed"));
     }
 
+    // What a pool can throw when it fails to start a thread
+    private static List<Throwable> executorFailures() {
+        return List.of(
+            new OutOfMemoryError("unable to create native thread"),
+            new IllegalStateException("application failed"),
+            new IOException("application failed")
+        );
+    }
+
     @ParameterizedTest
     @MethodSource("failures")
     @Timeout(20)
@@ -204,6 +213,52 @@ class ApplicationErrorTest {
         assertThat(errors).as("Error handler should receive one failure").hasSize(1);
         assertThat(errors.getFirst()).isInstanceOf(RejectedExecutionException.class).cause().isSameAs(failure);
         assertThat(observed).as("Observer should receive the same failure").isEqualTo(errors);
+    }
+
+    @ParameterizedTest
+    @MethodSource("executorFailures")
+    void shouldNotRunRejectedCallbacksLaterWhenCallbackExecutorFailsAfterQueueingThem(Throwable failure) {
+        List<Runnable> queued = new ArrayList<>();
+        List<String> events = new ArrayList<>();
+
+        server
+            .configure(configurer -> configurer.setCallbackExecutor(task -> {
+                // Like a ForkJoinPool that cannot start a thread for the task it queued
+                queued.add(task);
+                throwUndeclared(failure);
+            }))
+            .onMessage((_, message) -> events.add(message))
+            .onClose((_, _, code) -> events.add("close " + code));
+        EmbeddedChannel channel = Util.connect(server);
+
+        Util.sendFromClient(channel, new TextWebSocketFrame("message"));
+        channel.close();
+
+        // The pool gets a thread later and runs what it queued
+        queued.forEach(Runnable::run);
+
+        assertThat(events).as("Message should be dropped and the close handler called once").containsExactly("close 1013");
+    }
+
+    @ParameterizedTest
+    @MethodSource("executorFailures")
+    void shouldNotRejectCallbacksWhenCallbackExecutorFailsAfterRunningThemOnAnotherThread(Throwable failure) {
+        List<String> events = new ArrayList<>();
+
+        server
+            .configure(configurer -> configurer.setCallbackExecutor(task -> {
+                // Like a ForkJoinPool that fails to start another thread after a running one took the task
+                CompletableFuture.runAsync(task).join();
+                throwUndeclared(failure);
+            }))
+            .onMessage((_, message) -> events.add(message))
+            .onClose((_, _, code) -> events.add("close " + code));
+        EmbeddedChannel channel = Util.connect(server);
+
+        Util.sendFromClient(channel, new TextWebSocketFrame("message"));
+        channel.close();
+
+        assertThat(events).as("Message should be handled and the close handler called once").containsExactly("message", "close 1006");
     }
 
     @SuppressWarnings("unchecked")

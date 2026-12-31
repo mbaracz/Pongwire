@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -80,8 +81,16 @@ final class SerialExecutor {
 
                 Thread[] ranOn = new Thread[1];
 
+                // A pool can queue the task and then fail to start a thread for it,
+                // so the task is either run or rejected, whichever comes first
+                AtomicBoolean settled = new AtomicBoolean();
+
                 try {
                     executor.execute(() -> {
+                        if (!settled.compareAndSet(false, true)) {
+                            return;
+                        }
+
                         ranOn[0] = Thread.currentThread();
                         try {
                             next.task().run();
@@ -93,6 +102,12 @@ final class SerialExecutor {
                     // A task that ran on this thread and threw is not a rejected one
                     if (ranOn[0] == thread) {
                         throw exception;
+                    }
+
+                    // Another thread runs the task and hands over the next one,
+                    // so the failure is not a rejection and is dropped
+                    if (!settled.compareAndSet(false, true)) {
+                        return;
                     }
 
                     // The rejected task never runs, the next one is tried
