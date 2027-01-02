@@ -161,6 +161,18 @@ class CloseHandlerTest {
     }
 
     @Test
+    void shouldReportAbnormalClosureWhenConnectionDropsInMiddleOfMessage() {
+        // With closeOnException a server failure closes the session with 1011
+        server.configure(configurer -> configurer.setCloseOnException(true));
+        EmbeddedChannel channel = Util.connect(server);
+
+        Util.sendFromClient(channel, new TextWebSocketFrame(false, 0, "first"));
+        channel.close();
+
+        assertThat(closes).as("Close handler should report abnormal closure").isEqualTo(List.of(new Close(1006, "Abnormal closure")));
+    }
+
+    @Test
     void shouldReportNoStatusReceivedWhenCloseFrameHasNoStatusCode() {
         // Construct channel and perform handshake
         EmbeddedChannel channel = Util.connect(server);
