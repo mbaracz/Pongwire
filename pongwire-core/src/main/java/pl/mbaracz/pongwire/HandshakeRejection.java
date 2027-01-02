@@ -1,6 +1,7 @@
 package pl.mbaracz.pongwire;
 
 import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
@@ -12,6 +13,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpStatusClass;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.websocketx.WebSocketVersion;
+import io.netty.util.AttributeKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,11 +28,13 @@ final class HandshakeRejection {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HandshakeRejection.class);
 
+    private static final AttributeKey<Boolean> REJECTED = AttributeKey.valueOf(HandshakeRejection.class, "rejected");
+
     private HandshakeRejection() {
     }
 
     /**
-     * Reports the rejection to the observer, sends the response and closes the connection.
+     * Marks the connection as rejected, notifies the observer, sends the response and closes the connection.
      *
      * @param context  the channel handler context.
      * @param response the response that rejects the request.
@@ -42,15 +46,17 @@ final class HandshakeRejection {
         FullHttpResponse response,
         WebSocketServerObserver<?, ?> observer
     ) {
-        report(response.status(), observer);
+        report(context.channel(), response.status(), observer);
         return context.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
     }
 
     /**
-     * Reports a rejection to the observer, if any.
+     * Marks the connection as rejected and reports the rejection to the observer, if any.
      * Its exceptions are only logged, so a failing observer does not keep the response from being written.
      */
-    static void report(HttpResponseStatus status, WebSocketServerObserver<?, ?> observer) {
+    static void report(Channel channel, HttpResponseStatus status, WebSocketServerObserver<?, ?> observer) {
+        channel.attr(REJECTED).set(true);
+
         if (observer == null) {
             return;
         }
@@ -60,6 +66,13 @@ final class HandshakeRejection {
         } catch (Throwable exception) {
             LOGGER.warn("WebSocket server observer failed", exception);
         }
+    }
+
+    /**
+     * Whether a request of the connection was rejected, so everything the client sends after it is dropped.
+     */
+    static boolean isRejected(Channel channel) {
+        return channel.hasAttr(REJECTED);
     }
 
     /**

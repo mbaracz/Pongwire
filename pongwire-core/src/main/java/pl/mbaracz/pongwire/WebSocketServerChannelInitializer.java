@@ -21,6 +21,7 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
+import io.netty.util.ReferenceCountUtil;
 import pl.mbaracz.pongwire.configuration.WebSocketServerConfiguration;
 
 import javax.net.ssl.SSLParameters;
@@ -120,6 +121,16 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
         // A rejected request is not upgraded, so the connection is closed instead of reading the rest of its body
         pipeline.addLast(new HttpObjectAggregator(configuration.getMaxHandshakeHeaderSize(), true) {
             @Override
+            public void channelRead(ChannelHandlerContext context, Object message) throws Exception {
+                // Nothing the client sends after a rejected request is processed (RFC 9112, section 9.6)
+                if (HandshakeRejection.isRejected(context.channel())) {
+                    ReferenceCountUtil.release(message);
+                    return;
+                }
+                super.channelRead(context, message);
+            }
+
+            @Override
             protected void handleOversizedMessage(ChannelHandlerContext context, HttpMessage oversized) {
                 // Answered here, because the request never reaches the handler
                 HandshakeRejection.send(
@@ -136,7 +147,7 @@ class WebSocketServerChannelInitializer<T, D> extends ChannelInitializer<Channel
                 // A request with an Expect header is answered here too, with 413 for a body past the limit
                 // or 417 for an expectation other than a continue
                 if (response instanceof FullHttpResponse rejection && rejection.status().code() >= 400) {
-                    HandshakeRejection.report(rejection.status(), webSocketServer.getObserver());
+                    HandshakeRejection.report(pipeline.channel(), rejection.status(), webSocketServer.getObserver());
                     rejection.release();
                     return HandshakeRejection.response(rejection.status());
                 }
