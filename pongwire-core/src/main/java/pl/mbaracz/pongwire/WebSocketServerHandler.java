@@ -7,6 +7,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.PrematureChannelClosureException;
 import io.netty.handler.codec.compression.DecompressionException;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.cookie.Cookie;
@@ -290,8 +291,12 @@ final class WebSocketServerHandler<T, D> extends SimpleChannelInboundHandler<Obj
      */
     private void handleFailure(ChannelHandlerContext context, Throwable cause) {
         // A broken connection or bytes Netty could not decode are caused by the client.
+        // A message left unfinished is no server failure either, whichever side closed the connection.
         // Protocol violations get their own close frame, and a broken connection cannot carry one.
-        boolean clientFailure = cause instanceof IOException || cause instanceof DecoderException;
+        boolean clientFailure = cause instanceof IOException
+            || cause instanceof DecoderException
+            || cause instanceof PrematureChannelClosureException;
+
         handleFailure(context, cause, clientFailure, clientFailure ? null : WebSocketCloseStatus.INTERNAL_SERVER_ERROR);
     }
 
