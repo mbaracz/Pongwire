@@ -966,6 +966,118 @@ class HandshakeTest {
         assertThat(opened).as("Session should not be opened").isEmpty();
     }
 
+    @Test
+    void shouldIgnoreNextRequestWhenServerRejectsHandshake() {
+        List<Integer> rejections = observeRejections();
+        List<String> upgrades = observeUpgrades();
+
+        List<Integer> responses = sendInOneRead(Util.createHttpRequest("/other"), Util.createHttpRequest("/chat"));
+
+        assertThat(responses).as("Responses").containsExactly(400);
+        assertThat(rejections).as("Rejections the observer sees").containsExactly(400);
+        assertThat(upgrades).as("Requests the upgrade handler sees").isEmpty();
+    }
+
+    @Test
+    void shouldIgnoreNextRequestWhenUpgradeHandlerRejectsUpgrade() {
+        List<String> tokens = new ArrayList<>();
+
+        server.onUpgrade((request, response) -> {
+            String token = request.getQueryParameters().get("token").getFirst();
+
+            tokens.add(token);
+            response.setStatus(403);
+            return token.equals("valid") ? UpgradeResult.accept(null) : UpgradeResult.reject();
+        });
+
+        List<Integer> responses = sendInOneRead(
+            Util.createHttpRequest("/chat?token=invalid"),
+            Util.createHttpRequest("/chat?token=valid")
+        );
+
+        assertThat(responses).as("Responses").containsExactly(403);
+        assertThat(tokens).as("Tokens the upgrade handler sees").containsExactly("invalid");
+    }
+
+    @Test
+    void shouldIgnoreNextRequestWhenExpectationIsUnsupported() {
+        List<Integer> rejections = observeRejections();
+        List<String> upgrades = observeUpgrades();
+        FullHttpRequest first = Util.createHttpRequest("/chat");
+
+        first.headers().set(HttpHeaderNames.EXPECT, "unsupported");
+
+        List<Integer> responses = sendInOneRead(first, Util.createHttpRequest("/chat"));
+
+        assertThat(responses).as("Responses").containsExactly(417);
+        assertThat(rejections).as("Rejections the observer sees").containsExactly(417);
+        assertThat(upgrades).as("Requests the upgrade handler sees").isEmpty();
+    }
+
+    @Test
+    void shouldIgnoreNextRequestWithExpectationWhenServerRejectsHandshake() {
+        List<Integer> rejections = observeRejections();
+        FullHttpRequest second = Util.createHttpRequest("/chat");
+
+        second.headers().set(HttpHeaderNames.EXPECT, "unsupported");
+
+        List<Integer> responses = sendInOneRead(Util.createHttpRequest("/other"), second);
+
+        assertThat(responses).as("Responses").containsExactly(400);
+        assertThat(rejections).as("Rejections the observer sees").containsExactly(400);
+    }
+
+    @Test
+    void shouldReleaseBodyOfNextRequestWhenServerRejectsHandshake() {
+        // One array, so the decoder passes the body on as a slice of it instead of copying it first
+        ByteBuf read = Unpooled.copiedBuffer(
+            "GET /other HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                + "GET /chat HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody",
+            StandardCharsets.US_ASCII
+        );
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        channel.writeInbound(read);
+
+        assertThat(read.refCnt()).as("Reference count of the read").isZero();
+    }
+
+    private List<String> observeUpgrades() {
+        List<String> paths = new ArrayList<>();
+
+        server.onUpgrade((request, _) -> {
+            paths.add(request.getPath());
+            return UpgradeResult.accept(null);
+        });
+        return paths;
+    }
+
+    /**
+     * Sends the requests in one read and returns the status codes of the responses.
+     * The server never sees its writes complete, like for a client that does not read,
+     * so the connection is still open when it gets to the second request.
+     */
+    private List<Integer> sendInOneRead(FullHttpRequest first, FullHttpRequest second) {
+        EmbeddedChannel channel = Util.newEmbeddedChannel(new WebSocketServerChannelInitializer<>(server));
+
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+                context.write(message);
+            }
+        });
+
+        channel.writeInbound(encode(new HttpRequestEncoder(), first, second));
+
+        List<Integer> statuses = new ArrayList<>();
+        HttpResponse response;
+
+        while ((response = Util.readResponseFromServer(channel)) != null) {
+            statuses.add(response.status().code());
+        }
+        return statuses;
+    }
+
     private static TextWebSocketFrame invalidUtf8Frame() {
         return new TextWebSocketFrame(Unpooled.wrappedBuffer(new byte[]{(byte) 0xff}));
     }
